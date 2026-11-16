@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="zh-CN" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title th:text="${title}">容灾切换中心 - 修仙心得</title>
+    <link rel="icon" type="image/jpeg" href="/images/home-songyu.jpg">
+    <link rel="stylesheet" href="/css/style.css?v=24">
+    <link rel="stylesheet" href="/css/failover.css?v=1">
+</head>
+<body class="fc-page">
+<nav class="navbar">
+    <div class="nav-inner">
+        <a href="/" class="nav-brand">修仙心得</a>
+        <div class="nav-links" id="navLinks"></div>
+    </div>
+</nav>
+
+<!-- 左侧任务栏入口：切到屏幕左边缘，随时可拉出任务列表 -->
+<button class="fc-rail" id="fcRail" type="button" onclick="Failover.toggleDrawer()" title="展开切换任务栏">
+    <span class="fc-rail-ico">☰</span>
+    <span class="fc-rail-txt">任务栏</span>
+    <span class="fc-rail-badge" id="railBadge" hidden>0</span>
+</button>
+
+<div class="fc-mask" id="fcMask" onclick="Failover.toggleDrawer(false)"></div>
+
+<!-- 任务栏抽屉 -->
+<aside class="fc-drawer" id="fcDrawer" aria-hidden="true">
+    <div class="fc-drawer-head">
+        <div>
+            <div class="fc-eyebrow">TASK CENTER</div>
+            <h2>切换任务</h2>
+        </div>
+        <button class="fc-icon-btn" type="button" onclick="Failover.toggleDrawer(false)" title="收起">✕</button>
+    </div>
+    <div class="fc-drawer-tools">
+        <select id="taskFilter" onchange="Failover.loadTasks()">
+            <option value="">全部切换类型</option>
+        </select>
+        <button class="btn btn-outline btn-sm" type="button" onclick="Failover.loadTasks(true)">刷新</button>
+    </div>
+    <div class="fc-drawer-list" id="taskList">
+        <div class="loading">加载中...</div>
+    </div>
+</aside>
+
+<header class="fc-hero">
+    <div class="fc-shell fc-hero-row">
+        <div>
+            <div class="fc-eyebrow">Disaster Recovery · 容灾切换中心</div>
+            <h1 class="fc-title">容灾切换中心</h1>
+            <p class="fc-sub">
+                集群主备切换的统一入口：点「切换」即生成一条任务流，按步骤依次执行预检 → 数据追平 → 流量切换。
+                失败步骤可单独重试，成功步骤不可重试；所有任务都能从左侧任务栏回看完整执行轨迹。
+            </p>
+        </div>
+        <div class="fc-hero-stats">
+            <div class="fc-stat"><b id="statTargets">—</b><span>可切换对象</span></div>
+            <div class="fc-stat hot"><b id="statRunning">—</b><span>执行中</span></div>
+            <div class="fc-stat"><b id="statTasks">—</b><span>近期任务</span></div>
+        </div>
+    </div>
+</header>
+
+<div id="fcDenied" hidden>
+    <div class="fc-shell">
+        <div class="empty-state">
+            <h3>无权限</h3>
+            <p>容灾切换中心仅管理员可访问</p>
+            <p style="margin-top:16px;"><a class="btn btn-outline btn-sm" href="/">返回首页</a></p>
+        </div>
+    </div>
+</div>
+
+<main class="fc-shell" id="fcMain">
+    <div class="fc-toolbar">
+        <div class="fc-chips" id="typeChips"></div>
+        <div class="fc-live">
+            <span class="fc-pulse"></span>
+            实时刷新 · <span id="lastUpdated">--</span>
+        </div>
+    </div>
+
+    <section class="fc-grid" id="targetGrid">
+        <div class="loading">加载中...</div>
+    </section>
+
+    <section class="fc-guide">
+        <div class="fc-guide-card">
+            <h4>🧭 任务流怎么跑</h4>
+            <p>切换任务按步骤顺序执行。某一步失败后，任务停在失败步骤、后续步骤保持「未执行」；重试成功后从该步骤继续往下跑，不会重放已成功的步骤。</p>
+        </div>
+        <div class="fc-guide-card">
+            <h4>🔁 重试规则</h4>
+            <p>只有<span style="color:#b91c1c;font-weight:600;">失败</span>的步骤能重试；已成功与未执行的步骤按钮均为禁用状态，后端也会再做一次校验，避免重复变更。</p>
+        </div>
+        <div class="fc-guide-card">
+            <h4>🧩 扩展方式</h4>
+            <p>新增一种切换（如 DNS、消息集群）只需实现 <code>SwitchOperator</code> 并注册为 Bean：步骤链、状态机、重试、本页面全部自动复用。</p>
+        </div>
+    </section>
+</main>
+
+<!-- 任务详情：步骤执行轨迹 -->
+<div class="modal-overlay" id="taskModal" onclick="if (event.target === this) Failover.closeDetail()">
+    <div class="modal-box fc-modal">
+        <div class="fc-modal-head">
+            <div>
+                <div class="fc-eyebrow" id="mdBiz">TASK DETAIL</div>
+                <h3 id="mdTitle">任务详情</h3>
+                <div class="fc-modal-sub" id="mdMeta"></div>
+            </div>
+            <button class="fc-icon-btn" type="button" onclick="Failover.closeDetail()" title="关闭">✕</button>
+        </div>
+        <div class="fc-modal-body">
+            <div class="fc-task-banner" id="mdBanner"></div>
+            <ol class="fc-steps" id="mdSteps"></ol>
+        </div>
+        <div class="fc-modal-foot">
+            <span id="mdFootLeft">—</span>
+            <span>执行中的任务每 1.5s 自动刷新</span>
+        </div>
+    </div>
+</div>
+
+<script src="/js/app.js?v=16"></script>
+<script src="/js/failover.js?v=1"></script>
+</body>
+</html>

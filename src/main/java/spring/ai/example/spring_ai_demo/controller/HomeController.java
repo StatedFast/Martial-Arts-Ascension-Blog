@@ -166,6 +166,17 @@ public class HomeController {
     }
 
     /**
+     * 容灾切换中心（仅管理员）：集群主备切换 + 切换任务流。
+     * 页面路由本身不拦截（项目统一由前端 JWT + 接口二次校验），
+     * 数据接口 /api/admin/switch/** 对非 ADMIN 一律返回 403。
+     */
+    @GetMapping("/failover")
+    public String failover(Model model) {
+        model.addAttribute("title", "容灾切换中心 - 修仙心得");
+        return "failover";
+    }
+
+    /**
      * 首页博主名片数据：取站点管理员账号，缺失字段回退到默认文案。
      * 只读单行查询，走主键/角色索引，避免前端再发一次请求。
      */
