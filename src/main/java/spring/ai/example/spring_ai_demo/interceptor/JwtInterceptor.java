@@ -1,6 +1,7 @@
 package spring.ai.example.spring_ai_demo.interceptor;
 
 import io.jsonwebtoken.Claims;
+import jakarta.servlet.DispatcherType;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.extern.slf4j.Slf4j;
@@ -41,6 +42,12 @@ public class JwtInterceptor implements HandlerInterceptor {
                              Object handler) throws Exception {
         // 非Controller方法（静态资源等）直接放行
         if (!(handler instanceof HandlerMethod handlerMethod)) {
+            return true;
+        }
+
+        // SSE/异步请求结束时会以 ASYNC/ERROR 类型再次分发，之前已鉴权且响应可能已提交。
+        // 此时不能再按普通请求写 JSON 错误，否则会触发 getWriter/getOutputStream 冲突。
+        if (request.getDispatcherType() != DispatcherType.REQUEST) {
             return true;
         }
 
@@ -134,9 +141,19 @@ public class JwtInterceptor implements HandlerInterceptor {
      * 写入JSON错误响应
      */
     private void writeErrorResponse(HttpServletResponse response, int status, String message) throws Exception {
-        response.setContentType("application/json;charset=UTF-8");
-        response.setStatus(status);
-        response.getWriter().write(
-                "{\"code\":" + status + ",\"message\":\"" + message + "\",\"data\":null,\"timestamp\":" + System.currentTimeMillis() + "}");
+        // SSE 长连接或异步分发时响应可能已经提交/占用输出流；此时再写 JSON 会抛
+        // IllegalStateException，并被 @RestControllerAdvice 二次包装而刷屏。
+        if (response.isCommitted()) {
+            log.debug("响应已提交，跳过认证错误响应: status={}", status);
+            return;
+        }
+        try {
+            response.setContentType("application/json;charset=UTF-8");
+            response.setStatus(status);
+            response.getWriter().write(
+                    "{\"code\":" + status + ",\"message\":\"" + message + "\",\"data\":null,\"timestamp\":" + System.currentTimeMillis() + "}");
+        } catch (IllegalStateException e) {
+            log.debug("响应输出流已占用，跳过认证错误响应: status={}", status);
+        }
     }
 }

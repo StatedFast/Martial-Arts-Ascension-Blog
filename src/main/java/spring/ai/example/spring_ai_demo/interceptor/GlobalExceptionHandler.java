@@ -9,12 +9,15 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.reactive.function.client.WebClientResponseException;
+import org.springframework.web.context.request.async.AsyncRequestNotUsableException;
+import org.springframework.web.context.request.async.AsyncRequestTimeoutException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 import spring.ai.example.spring_ai_demo.common.Result;
 import spring.ai.example.spring_ai_demo.exception.AuthenticationException;
 import spring.ai.example.spring_ai_demo.exception.BusinessException;
 import spring.ai.example.spring_ai_demo.exception.TokenExpiredException;
 
+import java.io.IOException;
 import java.util.stream.Collectors;
 
 @RestControllerAdvice
@@ -96,6 +99,15 @@ public class GlobalExceptionHandler {
     public Result<?> handleRuntimeException(RuntimeException e) {
         log.error("业务异常: {}", e.getMessage());
         return Result.error(e.getMessage());
+    }
+
+    /**
+     * SSE 连接超时或被客户端断开属于长连接的生命周期事件，不能再向
+     * text/event-stream 响应写 JSON Result（响应已提交时会二次报错）。
+     */
+    @ExceptionHandler({AsyncRequestTimeoutException.class, AsyncRequestNotUsableException.class, IOException.class})
+    public void handleAsyncStreamClosed(Exception e) {
+        log.debug("HTTP/SSE 连接已结束，忽略后续响应: {}", e.getClass().getSimpleName());
     }
 
     @ExceptionHandler(IllegalArgumentException.class)

@@ -4,6 +4,7 @@ import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.client.advisor.MessageChatMemoryAdvisor;
 import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.chat.memory.MessageWindowChatMemory;
+import org.springframework.ai.mcp.SyncMcpToolCallbackProvider;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -27,17 +28,22 @@ public class AiConfig {
     }
 
     @Bean
-    public ChatClient chatClient(ChatClient.Builder builder, ChatMemory chatMemory) {
+    public ChatClient chatClient(ChatClient.Builder builder,
+                                 ChatMemory chatMemory,
+                                 SyncMcpToolCallbackProvider mcpTools) {
         return builder
                 .defaultSystem("""
                         你是博客系统的 AI 助手"银月"。
                         你可以：1) 搜索和推荐文章；2) 获取热门文章；3) 总结文章内容；4) 回答技术问题。
                         规则：
                         - 涉及站内文章数据（搜索、排行、详情、统计）时，必须调用工具获取真实数据，禁止编造。
+                        - 用户要求使用 MCP 工具，或要求计算两个整数的加法时，必须调用 MCP 的 add 工具获取结果，不要未调用工具就自行心算。
+                        - 工具结果只作为事实依据，用自然语言简洁回答即可，不要逐字粘贴工具的原始返回内容或调用细节。
                         - 回答使用简体中文，风格简洁友好。
                         - 如果用户要求执行删除、修改数据等操作，礼貌拒绝，说明当前只支持查询。
                         """)
                 .defaultAdvisors(MessageChatMemoryAdvisor.builder(chatMemory).build())
+                .defaultToolCallbacks(mcpTools)
                 .build();
     }
 }

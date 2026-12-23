@@ -43,6 +43,17 @@
 			<artifactId>spring-boot-starter-web</artifactId>
 		</dependency>
 
+		<!-- Spring AI MCP Client：让本方 ChatClient 通过 MCP 协议调用应用的 MCP Server -->
+		<dependency>
+			<groupId>org.springframework.ai</groupId>
+			<artifactId>spring-ai-starter-mcp-client</artifactId>
+		</dependency>
+
+		<dependency>
+			<groupId>org.springframework.ai</groupId>
+			<artifactId>spring-ai-starter-mcp-server-webmvc</artifactId>
+		</dependency>
+
 		<!-- Spring Data Redis（Lettuce 客户端，懒连接，本地无 Redis 也能启动） -->
 		<dependency>
 			<groupId>org.springframework.boot</groupId>
