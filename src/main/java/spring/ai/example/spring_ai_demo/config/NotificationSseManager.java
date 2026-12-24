@@ -24,7 +24,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 public class NotificationSseManager {
 
     /** 单条连接 5 分钟后超时，前端会自动重连，避免僵尸连接长期占用 */
-    private static final long SSE_TIMEOUT_MILLIS = 5 * 60 * 1000L;
+    private static final long SSE_TIMEOUT_MILLIS = 30 * 60 * 1000L;
 
     /** userId -> 该用户打开的 SSE 连接（同一用户可能开多个标签页） */
     private final Map<Long, List<SseEmitter>> emitters = new ConcurrentHashMap<>();

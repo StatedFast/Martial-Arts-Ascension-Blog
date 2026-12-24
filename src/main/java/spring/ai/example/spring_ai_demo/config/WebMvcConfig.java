@@ -44,8 +44,8 @@ public class WebMvcConfig implements WebMvcConfigurer {
     public void configureAsyncSupport(AsyncSupportConfigurer configurer) {
         // SSE 流式接口使用业务线程池（默认 SimpleAsyncTaskExecutor 会为每个请求新建线程，不适合生产）
         configurer.setTaskExecutor(taskExecutor);
-        // 流式对话由大模型逐字生成，总时长较长，放宽异步超时
-        configurer.setDefaultTimeout(120_000);
+        // 流式对话由大模型逐字生成，慢请求可能持续数分钟；异步超时放宽到 30 分钟
+        configurer.setDefaultTimeout(30 * 60 * 1000);
     }
 
     @Override
