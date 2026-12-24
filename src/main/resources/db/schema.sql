@@ -184,3 +184,30 @@ SET @idx_ddl := IF(@idx_exists = 0,
 PREPARE idx_stmt FROM @idx_ddl;
 EXECUTE idx_stmt;
 DEALLOCATE PREPARE idx_stmt;
+
+-- ==================== 发布审批（HITL） ====================
+-- MCP 只能创建 PENDING 审批单和 status=0 草稿；只有管理员批准后，
+-- ApprovalService 才能以幂等键执行发布。记录保留为审计凭据，不物理删除。
+CREATE TABLE IF NOT EXISTS blog_approval_request (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    applicant_id BIGINT NOT NULL,
+    applicant_username VARCHAR(50) NOT NULL,
+    tool_name VARCHAR(100) NOT NULL,
+    params_summary VARCHAR(1000),
+    params_hash CHAR(64) NOT NULL,
+    article_id BIGINT NOT NULL,
+    status VARCHAR(20) NOT NULL DEFAULT 'PENDING',
+    approver_id BIGINT,
+    approver_username VARCHAR(50),
+    decided_at DATETIME,
+    decision_comment VARCHAR(500),
+    idempotency_key VARCHAR(128),
+    executed_at DATETIME,
+    execution_result VARCHAR(1000),
+    create_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    update_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE KEY uk_approval_idempotency (idempotency_key),
+    KEY idx_approval_status (status),
+    KEY idx_approval_applicant (applicant_id),
+    KEY idx_approval_article (article_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

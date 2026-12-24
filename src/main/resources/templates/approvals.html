@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="zh-CN" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title th:text="${title}">发布审批 - 修仙心得</title>
+    <link rel="icon" type="image/jpeg" href="/images/home-songyu.jpg">
+    <link rel="stylesheet" href="/css/style.css?v=24">
+    <link rel="stylesheet" href="/css/approvals.css?v=1">
+</head>
+<body class="ap-page">
+<nav class="navbar">
+    <div class="nav-inner">
+        <a href="/" class="nav-brand">修仙心得</a>
+        <div class="nav-links" id="navLinks"></div>
+    </div>
+</nav>
+
+<div id="apDenied" hidden>
+    <div class="ap-shell">
+        <div class="empty-state">
+            <h3>无权限</h3>
+            <p>发布审批中心仅管理员可访问</p>
+            <p style="margin-top:16px;"><a class="btn btn-outline btn-sm" href="/">返回首页</a></p>
+        </div>
+    </div>
+</div>
+
+<header class="ap-hero" id="apHero" hidden>
+    <div class="ap-shell ap-hero-row">
+        <div>
+            <div class="ap-eyebrow">Publish Review · 人工确认</div>
+            <h1 class="ap-title">发布审批中心</h1>
+            <p class="ap-sub">
+                机器人只能生成待发布草稿并提交审批。请在这里审阅草稿正文，再决定批准、拒绝或执行发布；
+                批准不等于发布，所有决定都会留下申请人、审批人、时间与执行结果。
+            </p>
+            <div class="ap-steps">
+                <span class="ap-step">1 · 机器人提交草稿</span>
+                <span class="ap-step">2 · 管理员审阅并批准/拒绝</span>
+                <span class="ap-step">3 · 确认后执行发布（幂等）</span>
+            </div>
+        </div>
+        <div class="ap-hero-stats" aria-label="审批统计">
+            <div class="ap-stat"><b id="apStatTotal">0</b><span>全部审批</span></div>
+            <div class="ap-stat hot"><b id="apStatPending">0</b><span>待审批</span></div>
+            <div class="ap-stat"><b id="apStatApproved">0</b><span>待执行</span></div>
+            <div class="ap-stat good"><b id="apStatExecuted">0</b><span>已执行</span></div>
+        </div>
+    </div>
+</header>
+
+<main class="ap-shell" id="apMain" hidden>
+    <div class="ap-toolbar">
+        <div class="ap-filters" id="apFilters" role="tablist" aria-label="按状态筛选审批"></div>
+        <div class="ap-toolbar-right">
+            <input class="ap-search" id="apQuery" type="search" autocomplete="off"
+                   placeholder="搜索草稿标题、申请人或工具" aria-label="搜索审批">
+            <button class="btn btn-outline btn-sm" id="apRefresh" type="button">↻ 刷新</button>
+        </div>
+    </div>
+    <p class="ap-last" id="apLast">正在加载…</p>
+    <section class="ap-list" id="apList" aria-live="polite">
+        <div class="loading">加载中...</div>
+    </section>
+</main>
+
+<!-- 草稿预览：管理员审批前必须能看到正文，而不是只看文件名或参数摘要 -->
+<div class="modal-overlay" id="apDraftModal" role="presentation"
+     onclick="if (event.target === this) ApprovalPage.closeDraft()">
+    <div class="modal-box ap-modal" role="dialog" aria-modal="true" aria-labelledby="apDraftHeading">
+        <div class="ap-modal-head">
+            <div>
+                <div class="ap-eyebrow">DRAFT PREVIEW</div>
+                <h3 id="apDraftHeading">待发布草稿</h3>
+                <div class="ap-draft-meta" id="apDraftMeta"></div>
+            </div>
+            <button class="ap-x" type="button" onclick="ApprovalPage.closeDraft()" aria-label="关闭草稿预览">✕</button>
+        </div>
+        <div class="ap-modal-body">
+            <h2 class="ap-draft-title" id="apDraftTitle"></h2>
+            <p class="ap-draft-summary" id="apDraftSummary"></p>
+            <pre class="ap-draft-content" id="apDraftContent"></pre>
+        </div>
+        <div class="ap-modal-foot">
+            <button class="btn btn-outline" type="button" onclick="ApprovalPage.closeDraft()">关闭</button>
+        </div>
+    </div>
+</div>
+
+<!-- 审批意见：批准与拒绝都支持填写意见，提交后由服务端校验状态与角色 -->
+<div class="modal-overlay" id="apDecisionModal" role="presentation"
+     onclick="if (event.target === this) ApprovalPage.closeDecision()">
+    <div class="modal-box ap-modal ap-modal-sm" role="dialog" aria-modal="true" aria-labelledby="apDecisionHeading">
+        <div class="ap-modal-head">
+            <div>
+                <div class="ap-eyebrow" id="apDecisionEyebrow">ADMIN REVIEW</div>
+                <h3 id="apDecisionHeading">审批发布申请</h3>
+            </div>
+            <button class="ap-x" type="button" onclick="ApprovalPage.closeDecision()" aria-label="关闭审批弹窗">✕</button>
+        </div>
+        <p class="ap-decision-intro" id="apDecisionIntro"></p>
+        <label class="ap-field-label" for="apDecisionComment" style="margin-left:24px;">审批意见（可选，最多 500 字）</label>
+        <textarea class="ap-textarea" id="apDecisionComment" maxlength="500" rows="3"
+                  placeholder="例如：已核对正文与摘要，同意发布"></textarea>
+        <p class="ap-warn" id="apDecisionWarn"></p>
+        <div class="ap-modal-foot">
+            <button class="btn btn-outline" type="button" onclick="ApprovalPage.closeDecision()">取消</button>
+            <button class="btn btn-primary" id="apDecisionSubmit" type="button">确认</button>
+        </div>
+    </div>
+</div>
+
+<script src="/js/app.js?v=17"></script>
+<script src="/js/approvals.js?v=1"></script>
+</body>
+</html>

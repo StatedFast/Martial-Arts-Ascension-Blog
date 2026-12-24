@@ -241,6 +241,7 @@ function renderNavbar() {
                          两个名字近似极易误点，而且改配置本质就是改那一堆键值 -->
                     ${isAdmin(user) ? '<a href="/settings">配置中心</a>' : ''}
                     ${isAdmin(user) ? '<a href="/failover">容灾中心</a>' : ''}
+                    ${isAdmin(user) ? '<a href="/approvals">发布审批</a>' : ''}
                     <a href="#" class="logout" onclick="Auth.logout();return false;">退出登录</a>
                 </div>
             </div>

@@ -165,6 +165,13 @@ public class HomeController {
         return "settings";
     }
 
+    /** 发布审批中心（仅管理员）：审批列表、草稿预览与人工确认操作。 */
+    @GetMapping("/approvals")
+    public String approvals(Model model) {
+        model.addAttribute("title", "发布审批 - 修仙心得");
+        return "approvals";
+    }
+
     /**
      * 容灾切换中心（仅管理员）：集群主备切换 + 切换任务流。
      * 页面路由本身不拦截（项目统一由前端 JWT + 接口二次校验），

@@ -38,4 +38,19 @@ public interface ArticleMapper extends BaseMapper<Article> {
     @Select("SELECT COALESCE(SUM(view_count), 0) FROM blog_article "
             + "WHERE author_id = #{authorId} AND status = 1 AND deleted = 0")
     long sumViewCountByAuthor(@Param("authorId") Long authorId);
+
+    /**
+     * 锁住待发布草稿。审批执行时用行锁保证“检查当前内容哈希”和“发布”之间
+     * 不会被其他写操作插入，避免把审批过的内容替换后再发布。
+     */
+    @Select("SELECT * FROM blog_article WHERE id = #{id} AND deleted = 0 FOR UPDATE")
+    Article selectByIdForUpdate(@Param("id") Long id);
+
+    /**
+     * 仅管理员审批通过后由 ApprovalService 调用。
+     * 条件中再次限定作者、status=0 和 deleted=0，作为最后一道防误发布保护。
+     */
+    @Update("UPDATE blog_article SET status = 1, update_time = NOW() "
+            + "WHERE id = #{id} AND author_id = #{authorId} AND status = 0 AND deleted = 0")
+    int publishApprovedDraft(@Param("id") Long id, @Param("authorId") Long authorId);
 }

@@ -5,6 +5,10 @@ import org.springaicommunity.mcp.annotation.McpTool;
 import org.springaicommunity.mcp.annotation.McpToolParam;
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.stereotype.Component;
+import spring.ai.example.spring_ai_demo.dto.ArticleDTO;
+import spring.ai.example.spring_ai_demo.entity.ApprovalRequest;
+import spring.ai.example.spring_ai_demo.exception.BusinessException;
+import spring.ai.example.spring_ai_demo.service.ApprovalService;
 
 import java.util.Map;
 
@@ -23,9 +27,11 @@ import java.util.Map;
 public class BlogMcpTools {
 
     private final BlogTools blogTools;
+    private final ApprovalService approvalService;
 
-    public BlogMcpTools(BlogTools blogTools) {
+    public BlogMcpTools(BlogTools blogTools, ApprovalService approvalService) {
         this.blogTools = blogTools;
+        this.approvalService = approvalService;
     }
 
     @McpTool(
@@ -74,5 +80,63 @@ public class BlogMcpTools {
             return "当前用户未登录，无法获取个人文章统计";
         }
         return blogTools.getMyArticleStats(new ToolContext(Map.of("userId", userId)));
+    }
+
+    /**
+     * 高风险写工具：只创建 status=0 的待发布草稿和 PENDING 审批单。
+     * 它没有发布、删除或审批能力；审批与执行只能由管理员通过服务端接口完成。
+     * 申请人 userId 从服务端注入的 MCP _meta 读取，不接受模型以工具参数伪造。
+     */
+    @McpTool(
+            name = "preparePublishApproval",
+            title = "生成待发布草稿并提交审批",
+            description = "为用户生成一篇 status=0 的待发布博客草稿并提交人工审批。"
+                    + "仅有站内用户明确要求写文章或提交发布审批时使用；审批通过前不会公开文章。"
+                    + "该工具不执行发布、删除或审批。",
+            annotations = @McpTool.McpAnnotations(readOnlyHint = false, destructiveHint = false,
+                    idempotentHint = false, openWorldHint = false))
+    public String preparePublishApproval(
+            @McpToolParam(description = "文章标题，最多 200 个字符") String title,
+            @McpToolParam(description = "文章正文，最多 200000 个字符") String content,
+            @McpToolParam(description = "文章摘要，可选", required = false) String summary,
+            @McpToolParam(description = "文章分类，可选", required = false) String category,
+            @McpToolParam(description = "文章标签，逗号分隔，可选", required = false) String tags,
+            @McpToolParam(description = "封面图片 URL，可选", required = false) String coverImage,
+            McpMeta meta) {
+        Long userId = userId(meta);
+        if (userId == null) {
+            return "提交审批失败：当前用户未登录，无法识别申请人";
+        }
+        try {
+            ArticleDTO dto = new ArticleDTO();
+            dto.setTitle(title);
+            dto.setContent(content);
+            dto.setSummary(summary);
+            dto.setCategory(category);
+            dto.setTags(tags);
+            dto.setCoverImage(coverImage);
+            ApprovalRequest request = approvalService.submitPublishApproval(userId, dto);
+            return "已生成待发布草稿（文章ID=" + request.getArticleId()
+                    + "）并提交审批（审批单ID=" + request.getId()
+                    + "），当前状态：PENDING。"
+                    + "审批通过前文章不会发布；只有管理员登录服务端审批并执行后才会公开。";
+        } catch (BusinessException e) {
+            return "提交审批失败：" + e.getMessage();
+        }
+    }
+
+    private Long userId(McpMeta meta) {
+        Object raw = meta == null ? null : meta.get("userId");
+        if (raw == null) {
+            return null;
+        }
+        if (raw instanceof Number number) {
+            return number.longValue();
+        }
+        try {
+            return Long.valueOf(raw.toString());
+        } catch (NumberFormatException e) {
+            return null;
+        }
     }
 }
