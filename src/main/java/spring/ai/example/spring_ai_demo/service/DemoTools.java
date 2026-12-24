@@ -17,4 +17,6 @@ public class DemoTools {
         log.info("MCP 工具调用: tool=add, a={}, b={}, result={}", a, b, result);
         return result;
     }
+
+
 }

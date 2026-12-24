@@ -13,7 +13,6 @@ import reactor.core.publisher.Flux;
 import spring.ai.example.spring_ai_demo.annotation.RateLimit;
 import spring.ai.example.spring_ai_demo.common.Result;
 import spring.ai.example.spring_ai_demo.dto.AiChatDTO;
-import spring.ai.example.spring_ai_demo.tool.BlogTools;
 
 import java.util.Map;
 
@@ -30,11 +29,9 @@ import java.util.Map;
 public class AiController {
 
     private final ChatClient chatClient;
-    private final BlogTools blogTools;
 
-    public AiController(ChatClient chatClient, BlogTools blogTools) {
+    public AiController(ChatClient chatClient) {
         this.chatClient = chatClient;
-        this.blogTools = blogTools;
     }
 
     /**
@@ -47,7 +44,6 @@ public class AiController {
         String conversationId = resolveConversationId(userId, dto.getConversationId());
         String reply = chatClient.prompt()
                 .user(dto.getMessage())
-                .tools(blogTools)
                 .toolContext(Map.of("userId", userId))
                 .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, conversationId))
                 .call()
@@ -65,7 +61,6 @@ public class AiController {
         String conversationId = resolveConversationId(userId, dto.getConversationId());
         return chatClient.prompt()
                 .user(dto.getMessage())
-                .tools(blogTools)
                 .toolContext(Map.of("userId", userId))
                 .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, conversationId))
                 .stream()
