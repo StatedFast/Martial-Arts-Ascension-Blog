@@ -448,7 +448,7 @@ const AiAssistant = {
                 </div>
                 <div class="ai-input-area" id="aiInputArea">
                     <textarea class="ai-input" id="aiInput" rows="1"
-                              placeholder="试试：推荐几篇文章 / 热门排行 / 我发布了多少篇文章"></textarea>
+                              placeholder="试试：热门排行 / 我发布了多少篇文章"></textarea>
                     <button class="ai-send" id="aiSend" title="发送">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
                              stroke-linecap="round" stroke-linejoin="round">
@@ -639,7 +639,6 @@ const AiAssistant = {
     /** 欢迎卡片：头像 + 简介 + 快捷问题（点击直接发送） */
     appendWelcome() {
         const chips = [
-            ['🔍', '推荐几篇和 JWT 有关的文章'],
             ['🔥', '看看热门文章排行'],
             ['📊', '我发布了多少篇文章']
         ];
