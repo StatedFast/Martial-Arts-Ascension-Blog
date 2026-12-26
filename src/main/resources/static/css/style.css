@@ -804,6 +804,17 @@ textarea.form-control {
     box-shadow: 0 5px 12px -4px rgba(59,130,246,0.55);
 }
 
+.action-btn.danger {
+    color: #dc2626;
+    border-color: #fecaca;
+}
+
+.action-btn.danger:hover {
+    color: #b91c1c;
+    background: #fef2f2;
+    border-color: #fca5a5;
+}
+
 /* ======== 评论区 ======== */
 .comment-section {
     margin-top: 30px;
@@ -1790,32 +1801,38 @@ textarea.form-control {
     position: fixed;
     right: 24px;
     bottom: 24px;
-    width: 58px;
-    height: 58px;
-    border: none;
+    width: 60px;
+    height: 60px;
+    border: 1px solid rgba(255, 255, 255, 0.38);
     border-radius: 50%;
-    background: linear-gradient(135deg, #60a5fa, var(--primary-dark));
+    background: linear-gradient(135deg, #60a5fa 0%, #3b82f6 45%, #4f46e5 100%);
     font-size: 1.5rem;
     cursor: pointer;
-    box-shadow: 0 12px 28px -6px rgba(37, 99, 235, 0.55);
+    box-shadow: 0 16px 34px -10px rgba(37, 99, 235, 0.7), 0 4px 10px -4px rgba(15, 23, 42, 0.25);
     z-index: 2000;
     transition: transform 0.25s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.25s;
 }
 
 .ai-fab:hover {
-    transform: scale(1.08) translateY(-2px);
-    box-shadow: 0 16px 34px -6px rgba(37, 99, 235, 0.65);
+    transform: scale(1.08) translateY(-2px) rotate(-3deg);
+    box-shadow: 0 20px 38px -10px rgba(37, 99, 235, 0.78), 0 6px 12px -4px rgba(15, 23, 42, 0.28);
 }
 
 .ai-panel {
     position: fixed;
     right: 24px;
     bottom: 96px;
-    width: 384px;
-    height: min(620px, calc(100vh - 130px));
-    background: var(--card-bg);
-    border-radius: 18px;
-    box-shadow: 0 24px 60px -12px rgba(15, 23, 42, 0.28), 0 4px 16px rgba(15, 23, 42, 0.08);
+    width: min(404px, calc(100vw - 32px));
+    height: min(640px, calc(100vh - 120px));
+    height: min(640px, calc(100dvh - 120px));
+    background: rgba(255, 255, 255, 0.96);
+    border: 1px solid rgba(255, 255, 255, 0.85);
+    border-radius: 22px;
+    box-shadow: 0 30px 80px -24px rgba(30, 64, 175, 0.45),
+                0 8px 24px -12px rgba(15, 23, 42, 0.25),
+                0 0 0 1px rgba(15, 23, 42, 0.04);
+    backdrop-filter: blur(20px) saturate(1.25);
+    -webkit-backdrop-filter: blur(20px) saturate(1.25);
     display: none;
     flex-direction: column;
     overflow: hidden;
@@ -1824,11 +1841,21 @@ textarea.form-control {
 
 .ai-panel.show {
     display: flex;
-    animation: ai-slide-up 0.28s cubic-bezier(0.21, 1.02, 0.73, 1);
+    animation: ai-slide-up 0.34s cubic-bezier(0.21, 1.02, 0.73, 1);
+}
+
+/* 拖动时暂停入场动画与过渡；阴影加深，明确“窗口正在移动” */
+.ai-panel.dragging {
+    animation: none !important;
+    transition: none !important;
+    user-select: none;
+    box-shadow: 0 36px 90px -22px rgba(30, 64, 175, 0.52),
+                0 14px 30px -14px rgba(15, 23, 42, 0.3);
+    will-change: left, top;
 }
 
 @keyframes ai-slide-up {
-    from { opacity: 0; transform: translateY(18px) scale(0.98); }
+    from { opacity: 0; transform: translateY(22px) scale(0.96); }
     to { opacity: 1; transform: translateY(0) scale(1); }
 }
 
@@ -1837,10 +1864,20 @@ textarea.form-control {
     display: flex;
     justify-content: space-between;
     align-items: center;
-    padding: 14px 16px;
-    background: linear-gradient(135deg, #4f83f1, var(--primary-dark));
+    min-height: 66px;
+    padding: 15px 16px;
+    background: linear-gradient(135deg, #3b82f6 0%, #4f46e5 56%, #6d5be8 100%);
     color: #fff;
     overflow: hidden;
+    cursor: grab;
+    user-select: none;
+    touch-action: none;
+    box-shadow: inset 0 -1px 0 rgba(255, 255, 255, 0.12);
+}
+
+.ai-panel.dragging .ai-header,
+.ai-header.dragging {
+    cursor: grabbing;
 }
 
 /* 头部装饰光晕 */
@@ -1862,6 +1899,7 @@ textarea.form-control {
     display: flex;
     align-items: center;
     gap: 12px;
+    pointer-events: none;
 }
 
 .ai-header-avatar {
@@ -1903,8 +1941,29 @@ textarea.form-control {
 
 .ai-header-sub {
     font-size: 0.74rem;
-    opacity: 0.9;
-    margin-top: 1px;
+    opacity: 0.82;
+    margin-top: 2px;
+    letter-spacing: 0.15px;
+}
+
+.ai-header-actions {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.ai-drag-badge {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    border-radius: 8px;
+    color: rgba(255, 255, 255, 0.55);
+    font-size: 1.08rem;
+    line-height: 1;
 }
 
 .ai-close {
@@ -1916,7 +1975,7 @@ textarea.form-control {
     align-items: center;
     justify-content: center;
     background: rgba(255, 255, 255, 0.14);
-    border: none;
+    border: 1px solid rgba(255, 255, 255, 0.16);
     color: #fff;
     font-size: 0.85rem;
     cursor: pointer;
@@ -1932,17 +1991,20 @@ textarea.form-control {
 .ai-messages {
     flex: 1;
     overflow-y: auto;
-    padding: 18px 16px;
+    overscroll-behavior: contain;
+    padding: 18px 16px 16px;
     display: flex;
     flex-direction: column;
     gap: 14px;
-    background: linear-gradient(180deg, #f8fafc, #f1f5f9);
+    background:
+        radial-gradient(560px 220px at 100% 0%, rgba(99, 102, 241, 0.07), transparent 65%),
+        linear-gradient(180deg, #f8faff 0%, #f1f5fb 100%);
     scroll-behavior: smooth;
 }
 
 /* 消息区滚动条 */
 .ai-messages::-webkit-scrollbar {
-    width: 6px;
+    width: 7px;
 }
 
 .ai-messages::-webkit-scrollbar-thumb {
@@ -2002,27 +2064,27 @@ textarea.form-control {
 }
 
 .ai-bubble {
-    max-width: 80%;
-    padding: 10px 14px;
-    border-radius: 16px;
+    max-width: 82%;
+    padding: 11px 14px;
+    border-radius: 18px;
     font-size: 0.9rem;
-    line-height: 1.6;
+    line-height: 1.68;
     word-break: break-word;
     overflow-wrap: anywhere;
 }
 
 .ai-msg.assistant .ai-bubble {
-    background: var(--card-bg);
-    border: 1px solid var(--border);
-    border-top-left-radius: 6px;
-    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+    background: rgba(255, 255, 255, 0.96);
+    border: 1px solid rgba(226, 232, 240, 0.95);
+    border-top-left-radius: 7px;
+    box-shadow: 0 5px 18px -14px rgba(15, 23, 42, 0.38);
 }
 
 .ai-msg.user .ai-bubble {
-    background: linear-gradient(135deg, #3b82f6, #2563eb);
+    background: linear-gradient(135deg, #3b82f6 0%, #4f46e5 100%);
     color: #fff;
-    border-top-right-radius: 6px;
-    box-shadow: 0 4px 12px -4px rgba(37, 99, 235, 0.45);
+    border-top-right-radius: 7px;
+    box-shadow: 0 8px 18px -8px rgba(79, 70, 229, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.18);
     white-space: pre-wrap;
 }
 
@@ -2180,17 +2242,17 @@ textarea.form-control {
 }
 
 .ai-welcome-avatar {
-    width: 58px;
-    height: 58px;
+    width: 62px;
+    height: 62px;
     margin: 0 auto 12px;
     display: flex;
     align-items: center;
     justify-content: center;
     font-size: 1.65rem;
-    background: linear-gradient(135deg, #dbeafe, #bfdbfe);
+    background: linear-gradient(135deg, #dbeafe, #c7d2fe);
     border: 1px solid #bfdbfe;
     border-radius: 50%;
-    box-shadow: 0 8px 20px -8px rgba(37, 99, 235, 0.45);
+    box-shadow: 0 12px 26px -10px rgba(79, 70, 229, 0.5);
 }
 
 .ai-welcome-title {
@@ -2218,22 +2280,23 @@ textarea.form-control {
     align-items: center;
     gap: 9px;
     width: 100%;
-    padding: 10px 14px;
-    background: var(--card-bg);
-    border: 1px solid var(--border);
-    border-radius: 12px;
+    padding: 11px 14px;
+    background: rgba(255, 255, 255, 0.86);
+    border: 1px solid rgba(226, 232, 240, 0.95);
+    border-radius: 14px;
     font-size: 0.85rem;
     font-family: inherit;
     color: var(--text);
     cursor: pointer;
     transition: all 0.2s;
+    box-shadow: 0 2px 10px -8px rgba(15, 23, 42, 0.3);
 }
 
 .ai-chip:hover {
-    border-color: var(--primary-light);
+    border-color: #bfdbfe;
     background: #eff6ff;
-    transform: translateX(3px);
-    box-shadow: 0 4px 12px -4px rgba(37, 99, 235, 0.3);
+    transform: translateY(-1px);
+    box-shadow: 0 8px 18px -12px rgba(37, 99, 235, 0.55);
 }
 
 .ai-chip-icon {
@@ -2257,23 +2320,23 @@ textarea.form-control {
     display: flex;
     align-items: flex-end;
     gap: 10px;
-    padding: 12px 14px;
-    border-top: 1px solid var(--border);
-    background: var(--card-bg);
+    padding: 12px 13px;
+    border-top: 1px solid rgba(226, 232, 240, 0.85);
+    background: rgba(255, 255, 255, 0.9);
 }
 
 .ai-input {
     flex: 1;
     resize: none;
-    border: 1.5px solid var(--border);
-    border-radius: 14px;
+    border: 1.5px solid #e2e8f0;
+    border-radius: 16px;
     padding: 10px 14px;
     font-size: 0.9rem;
     font-family: inherit;
     line-height: 1.45;
     outline: none;
     max-height: 96px;
-    background: var(--bg);
+    background: #f8fafc;
     transition: border-color 0.2s, box-shadow 0.2s, background 0.2s;
 }
 
@@ -2351,9 +2414,20 @@ textarea.form-control {
     .ai-panel {
         right: 0;
         bottom: 0;
-        width: 100%;
-        height: 100%;
+        width: 100vw;
+        max-width: none;
+        height: 100vh;
+        height: 100dvh;
         border-radius: 0;
+        border: none;
+    }
+
+    .ai-header {
+        cursor: default;
+    }
+
+    .ai-drag-badge {
+        display: none;
     }
 
     .ai-fab {
@@ -2363,6 +2437,14 @@ textarea.form-control {
 
     .ai-bubble {
         max-width: 84%;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .ai-panel.show,
+    .ai-msg,
+    .ai-welcome {
+        animation: none;
     }
 }
 

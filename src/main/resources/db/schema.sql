@@ -297,3 +297,32 @@ CREATE TABLE IF NOT EXISTS rag_chunk_embedding (
     CONSTRAINT fk_rag_embedding_chunk FOREIGN KEY (chunk_id)
         REFERENCES rag_chunk(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- RAG 问答日志：单独建表，不与 blog_operation_log 的通用参数/返回值混在一起。
+-- 问题、回答预览、错误只保存截断后的 AES-256-GCM 密文；会话标识只保存 HMAC 摘要；
+-- 其余列是排查、耗时统计需要的关键元数据。不保存完整 prompt、检索上下文或完整回答。
+CREATE TABLE IF NOT EXISTS rag_qa_log (
+    id BIGINT NOT NULL AUTO_INCREMENT,
+    request_id VARCHAR(64) NOT NULL,
+    user_id BIGINT NULL,
+    conversation_hash CHAR(64) NULL,
+    endpoint VARCHAR(16) NOT NULL,
+    status VARCHAR(16) NOT NULL,
+    latency_ms BIGINT NOT NULL DEFAULT 0,
+    first_token_ms BIGINT NULL,
+    question_chars INT NOT NULL DEFAULT 0,
+    answer_chars INT NOT NULL DEFAULT 0,
+    retrieved_count INT NOT NULL DEFAULT 0,
+    source_ids VARCHAR(255) NULL,
+    top_score DOUBLE NULL,
+    retrieval_degraded TINYINT(1) NOT NULL DEFAULT 0,
+    question_cipher TEXT NULL,
+    answer_cipher TEXT NULL,
+    error_cipher TEXT NULL,
+    created_at DATETIME(6) NOT NULL,
+    PRIMARY KEY (id),
+    KEY idx_rag_qa_log_created (created_at),
+    KEY idx_rag_qa_log_user (user_id, created_at),
+    KEY idx_rag_qa_log_request (request_id),
+    KEY idx_rag_qa_log_status (status, created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

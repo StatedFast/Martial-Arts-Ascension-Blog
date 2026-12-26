@@ -78,9 +78,10 @@ public class ArticleController {
 
     @DeleteMapping("/{id}")
     public Result<?> delete(@RequestAttribute("userId") Long userId,
+                            @RequestAttribute(value = "role", required = false) String role,
                             @PathVariable Long id) {
-        articleService.deleteArticle(userId, id);
-        return Result.success();
+        articleService.deleteArticle(userId, role, id);
+        return Result.success("文章已删除", null);
     }
 
     // ==================== 点赞（可取消、幂等） ====================

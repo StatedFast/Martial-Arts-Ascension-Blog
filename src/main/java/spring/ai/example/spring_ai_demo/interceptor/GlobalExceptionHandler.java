@@ -81,7 +81,7 @@ public class GlobalExceptionHandler {
         String msg = e.getMessage() == null ? "" : e.getMessage();
         log.warn("AI 服务调用失败: {}", msg);
         if (msg.contains("401") || msg.contains("Unauthorized") || msg.contains("Authentication")) {
-            return Result.error(500, "AI 服务认证失败：请检查 API Key 配置（环境变量 AI_API_KEY）");
+            return Result.error(500, "AI 服务认证失败：请检查 AI_API_KEY（或 DEEPSEEK_API_KEY）、AI_BASE_URL 和 AI_MODEL 配置");
         }
         if (msg.contains("402") || msg.contains("Insufficient Balance") || msg.contains("insufficient_quota")) {
             return Result.error(500, "AI 账号余额不足，请充值后重试");

@@ -10,6 +10,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.ai.chat.client.ChatClient;
 import reactor.core.publisher.Flux;
 import spring.ai.example.spring_ai_demo.dto.AiChatDTO;
+import spring.ai.example.spring_ai_demo.rag.config.RagQaLogProperties;
 import spring.ai.example.spring_ai_demo.rag.model.RagChatResult;
 import spring.ai.example.spring_ai_demo.rag.model.RetrievedChunk;
 
@@ -33,6 +34,8 @@ class RagChatServiceTest {
     @Mock
     private RagRetrievalService retrievalService;
     @Mock
+    private RagQaLogService qaLogService;
+    @Mock
     private ChatClient.ChatClientRequestSpec requestSpec;
     @Mock
     private ChatClient.CallResponseSpec callResponseSpec;
@@ -45,7 +48,7 @@ class RagChatServiceTest {
     @BeforeEach
     void setUp() {
         RagContextBuilder contextBuilder = new RagContextBuilder(new spring.ai.example.spring_ai_demo.rag.config.RagRetrievalProperties());
-        service = new RagChatService(chatClient, retrievalService, contextBuilder);
+        service = new RagChatService(chatClient, retrievalService, contextBuilder, qaLogService, new RagQaLogProperties());
         chunk = new RetrievedChunk(11L, 1L, "Spring Boot 4.0 新特性详解", "", "虚拟线程与高并发。",
                 "虚拟线程与高并发。", 0.88, "/article/1");
         when(chatClient.prompt()).thenReturn(requestSpec);

@@ -2,19 +2,24 @@ package spring.ai.example.spring_ai_demo.rag.service;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.slf4j.MDC;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Flux;
 import spring.ai.example.spring_ai_demo.dto.AiChatDTO;
 import spring.ai.example.spring_ai_demo.prompt.AiPrompts;
+import spring.ai.example.spring_ai_demo.rag.config.RagQaLogProperties;
 import spring.ai.example.spring_ai_demo.rag.model.RagChatResult;
+import spring.ai.example.spring_ai_demo.rag.model.RagQaLogEvent;
 import spring.ai.example.spring_ai_demo.rag.model.RagSource;
 import spring.ai.example.spring_ai_demo.rag.model.RetrievedChunk;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
 
 /**
  * 把“检索”和“生成”串起来：每次用户提问先显式检索，再把资料以系统上下文交给 ChatClient。
@@ -30,44 +35,132 @@ public class RagChatService {
     private final ChatClient chatClient;
     private final RagRetrievalService retrievalService;
     private final RagContextBuilder contextBuilder;
+    private final RagQaLogService qaLogService;
+    private final RagQaLogProperties qaLogProperties;
 
     public RagChatResult chat(Long userId, AiChatDTO dto) {
+        long startNanos = System.nanoTime();
+        String requestId = MDC.get("requestId");
+        String question = dto.getMessage();
         String conversationId = resolveConversationId(userId, dto.getConversationId());
-        List<RetrievedChunk> chunks = safeRetrieve(dto.getMessage());
-        RagContextBuilder.RagContext context = contextBuilder.build(chunks);
-        String reply = chatClient.prompt()
-                .system(AiPrompts.ragSystemPrompt(context.text(), context.chunks()))
-                .user(dto.getMessage())
-                .toolContext(Map.of("userId", userId))
-                .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, conversationId))
-                .call()
-                .content();
-        return new RagChatResult(reply, conversationId, toSources(context.chunks()));
+        RetrievalOutcome retrieval = safeRetrieve(question);
+        try {
+            RagContextBuilder.RagContext context = contextBuilder.build(retrieval.chunks());
+            String reply = chatClient.prompt()
+                    .system(AiPrompts.ragSystemPrompt(context.text(), context.chunks()))
+                    .user(question)
+                    .toolContext(Map.of("userId", userId))
+                    .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, conversationId))
+                    .call()
+                    .content();
+            RagChatResult result = new RagChatResult(reply, conversationId, toSources(context.chunks()));
+            recordQaLog(requestId, userId, conversationId, RagQaLogService.ENDPOINT_CHAT,
+                    RagQaLogService.STATUS_SUCCESS, question, reply,
+                    reply == null ? 0 : reply.length(), null, null,
+                    retrieval, startNanos);
+            return result;
+        } catch (RuntimeException e) {
+            // 记录失败不能改变原本要返回给用户的异常：先记日志（内部也会兜底），再原样抛出。
+            recordQaLog(requestId, userId, conversationId, RagQaLogService.ENDPOINT_CHAT,
+                    RagQaLogService.STATUS_FAILED, question, null, 0, null, e.getMessage(),
+                    retrieval, startNanos);
+            throw e;
+        }
     }
 
     /**
      * 保持原有 SSE 文本流协议；回答里的 [n] 与同步接口使用相同的检索编号规则。
      */
     public Flux<String> chatStream(Long userId, AiChatDTO dto) {
+        long startNanos = System.nanoTime();
+        String requestId = MDC.get("requestId");
+        String question = dto.getMessage();
         String conversationId = resolveConversationId(userId, dto.getConversationId());
-        List<RetrievedChunk> chunks = safeRetrieve(dto.getMessage());
-        RagContextBuilder.RagContext context = contextBuilder.build(chunks);
-        return chatClient.prompt()
-                .system(AiPrompts.ragSystemPrompt(context.text(), context.chunks()))
-                .user(dto.getMessage())
-                .toolContext(Map.of("userId", userId))
-                .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, conversationId))
-                .stream()
-                .content();
+        RetrievalOutcome retrieval = safeRetrieve(question);
+        RagContextBuilder.RagContext context;
+        Flux<String> content;
+        try {
+            context = contextBuilder.build(retrieval.chunks());
+            content = chatClient.prompt()
+                    .system(AiPrompts.ragSystemPrompt(context.text(), context.chunks()))
+                    .user(question)
+                    .toolContext(Map.of("userId", userId))
+                    .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, conversationId))
+                    .stream()
+                    .content();
+        } catch (RuntimeException e) {
+            recordQaLog(requestId, userId, conversationId, RagQaLogService.ENDPOINT_STREAM,
+                    RagQaLogService.STATUS_FAILED, question, null, 0, null, e.getMessage(),
+                    retrieval, startNanos);
+            return Flux.error(e);
+        }
+
+        // 回答可能很长，但日志只需要一段预览。这里最多保留预览上限 + 1 个字符，
+        // 服务层截断时会用最后一个位置追加省略号；完整回答不会为了日志常驻内存。
+        StreamLogState state = new StreamLogState(Math.max(1, qaLogProperties.getMaxAnswerPreviewChars()) + 1);
+        return content
+                .doOnNext(state::onToken)
+                .doOnComplete(() -> recordQaLog(requestId, userId, conversationId,
+                        RagQaLogService.ENDPOINT_STREAM, RagQaLogService.STATUS_SUCCESS,
+                        question, state.preview(), state.answerChars(), state.firstTokenMs(startNanos),
+                        null, retrieval, startNanos))
+                .doOnError(e -> recordQaLog(requestId, userId, conversationId,
+                        RagQaLogService.ENDPOINT_STREAM, RagQaLogService.STATUS_FAILED,
+                        question, state.preview(), state.answerChars(), state.firstTokenMs(startNanos),
+                        e.getMessage(), retrieval, startNanos))
+                .doOnCancel(() -> recordQaLog(requestId, userId, conversationId,
+                        RagQaLogService.ENDPOINT_STREAM, RagQaLogService.STATUS_CANCELLED,
+                        question, state.preview(), state.answerChars(), state.firstTokenMs(startNanos),
+                        null, retrieval, startNanos));
     }
 
-    private List<RetrievedChunk> safeRetrieve(String question) {
+    private RetrievalOutcome safeRetrieve(String question) {
         try {
-            return retrievalService.retrieve(question == null ? "" : question);
+            return new RetrievalOutcome(retrievalService.retrieve(question == null ? "" : question), false);
         } catch (Exception e) {
             // 检索/embedding 故障不应让整个对话 500；降级为无资料，并让模型明确不要编造。
             log.warn("RAG retrieval failed, answering without context", e);
-            return List.of();
+            return new RetrievalOutcome(List.of(), true);
+        }
+    }
+
+    /**
+     * 统一构造问答日志事件。只带元数据和截断后的正文；真正的加密在 RagQaLogService 的异步线程中完成。
+     */
+    private void recordQaLog(String requestId, Long userId, String conversationId, String endpoint,
+                             String status, String question, String answer, int answerChars,
+                             Long firstTokenMs, String error, RetrievalOutcome retrieval, long startNanos) {
+        try {
+            List<RetrievedChunk> chunks = retrieval.chunks();
+            String sourceIds = chunks.stream()
+                    .map(RetrievedChunk::articleId)
+                    .distinct()
+                    .map(String::valueOf)
+                    .collect(Collectors.joining(","));
+            Double topScore = chunks.stream()
+                    .map(RetrievedChunk::score)
+                    .max(Double::compareTo)
+                    .orElse(null);
+            qaLogService.record(RagQaLogEvent.builder()
+                    .requestId(requestId)
+                    .endpoint(endpoint)
+                    .userId(userId)
+                    .conversationId(conversationId)
+                    .status(status)
+                    .latencyMs(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos))
+                    .firstTokenMs(firstTokenMs)
+                    .question(question)
+                    .answer(answer)
+                    .answerChars(answerChars)
+                    .error(error)
+                    .retrievedCount(chunks.size())
+                    .sourceIds(sourceIds)
+                    .topScore(topScore)
+                    .retrievalDegraded(retrieval.degraded())
+                    .build());
+        } catch (Exception e) {
+            // 日志属于旁路能力，绝不能因为日志代码异常影响正常问答。
+            log.warn("提交 RAG 问答日志失败: {}", e.getMessage());
         }
     }
 
@@ -86,5 +179,48 @@ public class RagChatService {
             return "user-" + userId;
         }
         return "user-" + userId + "-" + conversationId;
+    }
+
+    private record RetrievalOutcome(List<RetrievedChunk> chunks, boolean degraded) {
+    }
+
+    /**
+     * 单次流式调用的日志状态。只保留有界的回答预览和计数；firstTokenNanos 为 -1 表示首个 token 尚未到达。
+     */
+    private static final class StreamLogState {
+        private final int previewLimit;
+        private final StringBuilder preview = new StringBuilder();
+        private long firstTokenNanos = -1L;
+        private int answerChars;
+
+        private StreamLogState(int previewLimit) {
+            this.previewLimit = previewLimit;
+        }
+
+        private void onToken(String token) {
+            if (token == null || token.isEmpty()) {
+                return;
+            }
+            if (firstTokenNanos < 0) {
+                firstTokenNanos = System.nanoTime();
+            }
+            answerChars += token.length();
+            int remaining = previewLimit - preview.length();
+            if (remaining > 0) {
+                preview.append(token, 0, Math.min(token.length(), remaining));
+            }
+        }
+
+        private String preview() {
+            return preview.toString();
+        }
+
+        private int answerChars() {
+            return answerChars;
+        }
+
+        private Long firstTokenMs(long startNanos) {
+            return firstTokenNanos < 0 ? null : TimeUnit.NANOSECONDS.toMillis(firstTokenNanos - startNanos);
+        }
     }
 }

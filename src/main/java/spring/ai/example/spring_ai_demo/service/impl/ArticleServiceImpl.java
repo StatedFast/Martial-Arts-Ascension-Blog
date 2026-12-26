@@ -11,6 +11,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import spring.ai.example.spring_ai_demo.config.LocalCacheService;
 import spring.ai.example.spring_ai_demo.dto.ArticleDTO;
 import spring.ai.example.spring_ai_demo.entity.Article;
+import spring.ai.example.spring_ai_demo.exception.BusinessException;
 import spring.ai.example.spring_ai_demo.mapper.ArticleMapper;
 import spring.ai.example.spring_ai_demo.service.ArticleAssembler;
 import spring.ai.example.spring_ai_demo.service.ArticleService;
@@ -233,14 +234,23 @@ public class ArticleServiceImpl extends ServiceImpl<ArticleMapper, Article> impl
 
     @Override
     @Transactional
-    public boolean deleteArticle(Long userId, Long articleId) {
+    public boolean deleteArticle(Long userId, String role, Long articleId) {
         Article article = getById(articleId);
         if (article == null) {
-            throw new RuntimeException("文章不存在");
+            throw new BusinessException(404, "文章不存在或已被删除");
         }
-        if (!article.getAuthorId().equals(userId)) {
-            throw new RuntimeException("无权删除此文章");
+        boolean admin = role != null && "ADMIN".equalsIgnoreCase(role.trim());
+        if (!admin && !Objects.equals(article.getAuthorId(), userId)) {
+            throw new BusinessException(403, "无权删除此文章");
         }
+
+        // 逻辑删除本身不会改 update_time，而 RAG 增量采集靠它发现下架文章。
+        // 先推进更新时间，确保删除后的增量同步能及时移除对应知识库文档。
+        lambdaUpdate()
+                .eq(Article::getId, articleId)
+                .set(Article::getUpdateTime, LocalDateTime.now())
+                .update();
+
         boolean deleted = removeById(articleId);
         if (deleted) {
             clearArticleCacheAfterCommit(articleId);

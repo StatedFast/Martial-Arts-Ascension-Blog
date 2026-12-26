@@ -6,7 +6,7 @@
     <title>文章详情 - 修仙心得</title>
     <!-- 浏览器标签页图标：用首页 banner 图（原无 favicon，浏览器会显示默认地球图标） -->
     <link rel="icon" type="image/jpeg" href="/images/home-songyu.jpg">
-    <link rel="stylesheet" href="/css/style.css?v=24">
+    <link rel="stylesheet" href="/css/style.css?v=25">
 </head>
 <body>
     <nav class="navbar">
@@ -60,6 +60,7 @@
     <script>
         const articleId = [[${articleId}]];
         const currentUserId = Auth.getUserId();
+        const currentUserIsAdmin = isAdmin(Auth.getUser());
 
         let currentArticle = null;
         let commentPage = 1;
@@ -72,6 +73,8 @@
             try {
                 const article = await http.get(`/articles/${articleId}`);
                 currentArticle = article;
+                const canDelete = Auth.isLoggedIn() &&
+                    (currentUserIsAdmin || currentUserId === article.authorId);
                 document.getElementById('articleContent').innerHTML = `
                     <div class="article-header">
                         <h1>${escapeHtml(article.title)}</h1>
@@ -96,6 +99,9 @@
                         <button class="action-btn ${article.favorited ? 'liked' : ''}" id="favBtn" onclick="toggleFavorite()">
                             ⭐ <span id="favCount">${article.favoriteCount || 0}</span> 收藏
                         </button>
+                        ${canDelete ? `<button class="action-btn danger" id="deleteArticleBtn" onclick="deleteArticle()">
+                            🗑 删除文章
+                        </button>` : ''}
                     </div>
                     <div class="article-body">
                         <p>${escapeHtml(article.content).replace(/\n/g, '<br>')}</p>
@@ -144,6 +150,24 @@
                 Toast.show(e.message, 'error');
             } finally {
                 btn.disabled = false;
+            }
+        }
+
+        // ==================== 删除文章（作者本人或管理员） ====================
+        async function deleteArticle() {
+            if (!Auth.isLoggedIn()) { Toast.show('请先登录', 'error'); return; }
+            if (!(await ConfirmDialog.show('删除后文章将不再展示，确定要删除吗？', {
+                title: '删除文章', okText: '删除', danger: true
+            }))) return;
+            const btn = document.getElementById('deleteArticleBtn');
+            try {
+                if (btn) btn.disabled = true;
+                await http.delete(`/articles/${articleId}`);
+                Toast.show('文章已删除');
+                setTimeout(() => { window.location.href = '/'; }, 500);
+            } catch (e) {
+                if (btn) btn.disabled = false;
+                Toast.show(e.message, 'error');
             }
         }
 

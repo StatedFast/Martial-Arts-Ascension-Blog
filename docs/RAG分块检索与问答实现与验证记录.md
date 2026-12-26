@@ -32,7 +32,7 @@ blog_article（已发布、未删除）
 | 发布/修改/下架增量 | 临时文章发布后 created=1、正文修改后 updated=1、下架后 removed=1；查不到已下架文章 |
 | 重复执行 | `reindex` 成功重建 81 篇；连续增量 created/updated/removed/failed 均为 0 |
 | 管理员接口 | 非法 mode 400、空 query 400、普通用户 403、未登录 401 |
-| 真实 LLM 输出 | **未验证成功**：本机没有配置有效的 `AI_API_KEY`，调用 `/api/ai/chat` 到模型认证时就返回失败；检索、上下文拼装和调用链由真实接口/单测验证，不能声称已经拿到真实模型回答 |
+| 真实 LLM 输出 | **已验证成功（2026-12-27 补验）**：兼容用户级 `DEEPSEEK_API_KEY` 并重启后，`/api/ai/chat` 返回业务 code=200、379 字回答和 5 个 sources；`/api/ai/chat/stream` 也返回完整 SSE。原先 Key 未配置时的失败记录保留在 7.5 作为排查背景 |
 
 ## 1. 动手前先确认起点和边界
 
@@ -244,7 +244,7 @@ rag.retrieval.max-context-chars=6000
 - 本地默认是 `local-hash-v4-384`，所以无需外部 Key 就能演示完整“切块→向量→召回→带引用约束的调用链”。
 - 要换真实语义向量：设置 `RAG_EMBEDDING_PROVIDER=openai-compatible`，再提供对应的 `RAG_EMBEDDING_BASE_URL`、`RAG_EMBEDDING_MODEL`、`RAG_EMBEDDING_DIMENSION`、`RAG_EMBEDDING_API_KEY`；配置模型名改变后，旧向量因为 model 不匹配不会被命中，需调用 `POST /api/admin/rag/reindex` 重建。
 - 修改 `rag.chunk.*` 不会自动触发全量重建，需手工 `reindex`；`RagChunkRepository.replaceChunks` 按文档替换，保证不会新旧 chunk 混在一起。
-- 真实 LLM 还需要有效的 `AI_API_KEY`（当前 `application.properties` 中默认占位值为 `not-set`，环境变量优先）。没有有效 Key 时 `/api/ai/chat` 会在调用模型认证阶段失败，不是检索器报错。
+- 真实 LLM 还需要有效的模型 Key：本机可设置 `DEEPSEEK_API_KEY` 或 `AI_API_KEY`（两者都有时 `AI_API_KEY` 优先），云端在 `app.env` 中设置；占位值 `not-set` 时聊天不可用但应用仍能启动。更换供应商时可设置 `AI_BASE_URL` / `AI_MODEL`，修改后必须重启应用。注意：`server-setup.sh` 生成的 `AI_API_KEY=not-set` 是已定义值，若要改用 `DEEPSEEK_API_KEY`，需先删除或注释掉 `AI_API_KEY` 行。
 
 ## 5. 迭代过程：本地哈希检索的噪声怎么发现的、怎么改的
 
@@ -368,15 +368,20 @@ $env:DB_PORT = '3307'
 - 非法 mode：业务码 400，“mode 只能是 FULL 或 INCREMENTAL”；
 - 空 query：业务码 400，“query 不能为空”。
 
-### 7.5 AI 问答实测的限制
+### 7.5 AI 问答实测（2026-12-27 补验成功）
 
-本机未配置有效 `AI_API_KEY`。真实调用 `POST /api/ai/chat`（已登录）返回的是 HTTP 200 包装的业务 code=500：
+最初本机没有配置有效 `AI_API_KEY`，真实调用 `POST /api/ai/chat` 返回业务 code=500，应用日志显示上游 DeepSeek 返回 HTTP 401：当时只能证明检索、Prompt 和调用链可用，不能声称拿到真实模型回答。
 
-```text
-AI 服务认证失败：请检查 API Key 配置（环境变量 AI_API_KEY）
-```
+后来检查发现用户级环境变量里实际配置的是 `DEEPSEEK_API_KEY`，而应用只读取 `AI_API_KEY`。补齐环境变量兼容与云部署配置后：
 
-应用日志显示上游 DeepSeek 返回 HTTP 401、`authentication_error`，key 为占位值，不是有效 Key。因此本次**没有拿到真实模型生成的成功回答**，也没有拿真实回答做引用正确率/事实一致性的端到端评估。已有的验证是：检索真实 MySQL 成功、Prompt 和来源映射单测、以及 ChatClient 调用链的单测。拿到有效 `AI_API_KEY` 后，应按 6.3 的命令补一轮端到端验证，确认回答中的 [n] 均落到 sources 且事实有依据。
+1. 重新执行 `mvnw.cmd test`：9 个测试类、33 个用例仍全部通过；重新打包并重启应用（本地 `DB_PORT=3307`，进程显式注入用户级 `DEEPSEEK_API_KEY`，未设置 `AI_API_KEY`）。
+2. 登录后真实调用 `POST /api/ai/chat`，请求“这个博客主要讲什么？请根据博客文章内容简要概括。”，返回 HTTP 200、业务 code=200、379 字回答和 5 个 sources。
+3. 回答把博客分为“修仙/武侠题材随笔”和“后端技术实践”两部分，并按 sources 顺序使用了 [1]–[5]；Top-5 sources 为 articleId 1004、1066、1053、2、1009，与列出的标题和正文主题对应。
+4. 再调用前端机器人使用的 `POST /api/ai/chat/stream`：返回 HTTP 200，收到 2743 字节 `data:` 文本流，内容从“从已检索到的几篇文章来看”开始，以“……看一看大家都在读什么。”结束；重启后的应用日志没有 ERROR、Exception、401。
+
+这次验证补上了“真实模型成功回答 + 同步/流式接口可用”。仍没有做的是正式评测：一次样本不能代表引用正确率或事实一致性，回答格式仍可能漂移，后续应增加自动引用校验和批量评测集。
+
+> 排查备注：用 Windows PowerShell 5.1 调 `/api/ai/chat` 时，中文请求体要用 UTF-8 字节发送（如先写入 UTF-8 文件再用 `curl.exe --data-binary @file`）；否则模型会收到一串问号，属于测试客户端编码问题，不是接口逻辑问题。
 
 ## 8. 已知边界与面试时主动交代
 
@@ -385,7 +390,7 @@ AI 服务认证失败：请检查 API Key 配置（环境变量 AI_API_KEY）
 3. **检索只按 PUBLIC 可见性和模型可用性过滤**，尚未按分类、标签、作者、时间段等元数据过滤；“草稿/删除不命中”已由采集删除和 visibility 条件保证。
 4. **无 rerank、无混合检索（BM25+向量）**。本地哈希本质上是词法特征，不能当语义重排；后续可以接 reranker 或 BM25 混合和查询改写。
 5. **Top-5 有噪声**。虽抽样 Top-1 均命中，但本地哈希下仍混入无关片段；不能只凭 Top-1 宣布检索质量好，需要建评测集。
-6. **真实 LLM 回答未端到端验证**。缺有效 Key；同步接口的提示词要求引用但模型不一定遵守，仍需对 [n] 做程序化校验；SSE 只发文本，不单独返回 sources。
+6. **真实 LLM 已成功调用，但质量评测未做**。同步和 SSE 都已返回真实回答；一次样本证明链路通，不代表引用正确率或事实一致性达标。提示词要求引用但模型不一定严格遵守，仍需对 [n] 做程序化校验；SSE 只发文本，不单独返回 sources。
 7. **同步索引与同步 HTTP**。`indexDocument` 在采集处理单篇中同步调用，文章/向量规模变大时应改为异步任务、带重试和进度；`reindex` 阻塞管理员请求到完成。
 8. **JVM 内锁不是分布式锁**。多实例部署时采集/重建可能并发，需数据库锁或独立任务；当前没有 Kafka/MQ/Canal 实时同步。
 9. **改配置需重建**。分块参数变更不会自动重算；换 embedding 模型因 model 不一致旧向量不命中，需要 `reindex`；同一文档重建是整体替换但跨文档批处理不是全局事务。
@@ -393,7 +398,7 @@ AI 服务认证失败：请检查 API Key 配置（环境变量 AI_API_KEY）
 
 ## 9. 面试时怎么按顺序讲（建议 60–90 秒）
 
-“我第一步把博客文章清洗成可追溯的 `rag_document`。第二步做的是把它接成检索增强问答：先设计 `rag_chunk` 和 `rag_chunk_embedding`，按标题路径和段落/代码块切 chunk，保留 overlap；然后抽象 embedding 客户端，默认用无 Key 的哈希词法向量，也能切 OpenAI 兼容 embedding；索引对同一文档整体替换，采集新增/更新时重建，内容不变时按模型补齐缺失向量，并提供管理员重建接口。检索这边显式算问题与 chunk 的余弦，做阈值、每篇限流和 Top-K，再把资料按 [1]…[n] 编号拼进提示词，约束模型用资料回答并在句末标 [n]，同步接口同时返回 sources。验证方面，33 个单测全过，本地 MySQL 81 篇→81 chunk→81 向量，用真实接口验证了发布、改文、下架和重复增量的幂等；但要说清楚：本地哈希不是语义模型，而且本机缺少有效模型 Key，真实 LLM 端到端成功回答尚未验证。”
+“我第一步把博客文章清洗成可追溯的 `rag_document`。第二步做的是把它接成检索增强问答：先设计 `rag_chunk` 和 `rag_chunk_embedding`，按标题路径和段落/代码块切 chunk，保留 overlap；然后抽象 embedding 客户端，默认用无 Key 的哈希词法向量，也能切 OpenAI 兼容 embedding；索引对同一文档整体替换，采集新增/更新时重建，内容不变时按模型补齐缺失向量，并提供管理员重建接口。检索这边显式算问题与 chunk 的余弦，做阈值、每篇限流和 Top-K，再把资料按 [1]…[n] 编号拼进提示词，约束模型用资料回答并在句末标 [n]，同步接口同时返回 sources。验证方面，33 个单测全过，本地 MySQL 81 篇→81 chunk→81 向量，用真实接口验证了发布、改文、下架和重复增量的幂等；之后兼容用户级 `DEEPSEEK_API_KEY` 并补上云端配置，重启后同步和流式接口都拿到了真实回答，回答里的 [1]–[5] 与 5 个 sources 对齐。但要说清楚：本地哈希不是语义模型，大样本引用准确率也还没做正式评测。”
 
 ### 可追问的问题与答法
 
@@ -419,7 +424,7 @@ AI 服务认证失败：请检查 API Key 配置（环境变量 AI_API_KEY）
 
 **问：怎么证明不是只写了代码？**
 
-答：单测覆盖分块、哈希向量、检索阈值/排序/限流、上下文预算/编号、问答调用链；真实 MySQL 做到 81→81→81，真实接口验证了临时文章草稿不索引、发布创建、改文更新、下架删除、重复幂等、普通用户 403、空查询/非法 mode 400；`reindex` 成功 81 篇。未验证的部分也明确说是模型 Key 缺失和检索质量评测，不把计划当结果。
+答：单测覆盖分块、哈希向量、检索阈值/排序/限流、上下文预算/编号、问答调用链；真实 MySQL 做到 81→81→81，真实接口验证了临时文章草稿不索引、发布创建、改文更新、下架删除、重复幂等、普通用户 403、空查询/非法 mode 400；`reindex` 成功 81 篇。后来又配置真实 `DEEPSEEK_API_KEY`，同步和 SSE 都成功返回真实回答。仍未做的是正式检索质量和引用准确率评测，不把计划当结果。
 
 **问：本地哈希向量为什么 Top-5 还有无关文章？**
 
@@ -441,7 +446,20 @@ AI 服务认证失败：请检查 API Key 配置（环境变量 AI_API_KEY）
 
 ## 11. 下一步（如果继续完善）
 
-1. 配真实 embedding（并比较不同模型/维度）与有效 `AI_API_KEY`，补一轮真实 `/api/ai/chat` 成功回答和 [n] 引用核对。
+1. 已配置有效 `DEEPSEEK_API_KEY` 并验证 `/api/ai/chat`、`/api/ai/chat/stream` 成功回答；后续可加自动化回归测试，并配真实 embedding（比较不同模型/维度）与正式 [n] 引用核对。
 2. 建立至少 20–30 条带标准答案和正确来源的检索评测集，统计 Recall@K、MRR、无答案问题的拒答率；再决定是否引入混合检索、rerank、元数据过滤。
 3. 对模型回答中的 [n] 做程序化解析校验；SSE 若需要来源卡片，应增加结构化事件类型，而不是只发纯文本。
 4. 文章更新/下架与向量同步目前在本机同步处理；规模增大后改异步任务、重试、分布式锁和任务状态观测。
+
+## 12. 后续补改：环境变量兼容与云端部署（2026-12-27）
+
+**为什么改**：用户已经把 Key 配在本机用户级环境变量里，但变量名是 `DEEPSEEK_API_KEY`，应用原来只读 `AI_API_KEY`，所以运行进程仍报 401。同时旧配置把 DeepSeek 地址、模型名和 MCP 自连接端口写死，云端换端口或换 OpenAI 兼容供应商不方便。
+
+**改了什么**：
+
+- `application.properties` 的 API Key 改为 `${AI_API_KEY:${DEEPSEEK_API_KEY:not-set}}`，`AI_API_KEY` 优先；base URL 改为 `${AI_BASE_URL:https://api.deepseek.com}`，聊天模型改为 `${AI_MODEL:deepseek-chat}`；
+- MCP 自连接地址改为 `${MCP_SELF_URL:http://localhost:${server.port}}`，跟随 `SERVER_PORT`；
+- 错误处理器提示同时提及 `AI_API_KEY`、`DEEPSEEK_API_KEY`、`AI_BASE_URL`、`AI_MODEL`；
+- `deploy/server-setup.sh` 的 `app.env` 模板补充 `AI_BASE_URL`、`AI_MODEL` 和变量优先级说明，`deploy/DEPLOY.md` 同步更新上线注意点。
+
+**怎么验证**：33 个单测通过；重新打包后以用户级 `DEEPSEEK_API_KEY` 重启本地 8081 服务，真实同步问答返回 code=200、379 字回答和 5 个 sources，流式问答返回完整 SSE，详见 7.5。本次没有改数据库结构，没有引入新中间件，没有提交或推送代码。

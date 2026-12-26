@@ -136,10 +136,20 @@ systemctl restart spring-blog
 | `SERVER_PORT` | 覆盖 `server.port`，当前为 `8090`（8081/80 由 Nginx 占用） |
 | `DB_HOST` / `DB_PORT` / `DB_NAME` / `DB_USERNAME` / `DB_PASSWORD` | 数据源 |
 | `JWT_SECRET` | 随机 56 位，泄露等同可伪造登录态 |
-| `AI_API_KEY` | DeepSeek Key；为 `not-set` 时 AI 对话不可用，其余功能正常 |
+| `AI_API_KEY` / `DEEPSEEK_API_KEY` | OpenAI 兼容服务的 Key；两者都有时 `AI_API_KEY` 优先，只配置 `DEEPSEEK_API_KEY` 也可（本地已验证）。`server-setup.sh` 默认写 `AI_API_KEY=not-set`，上线时必须替换成真实 Key；如果要用 `DEEPSEEK_API_KEY`，需要先删除或注释掉这一行，否则占位值 `not-set` 会优先生效。没有有效 Key 时 AI 对话不可用，其余功能正常 |
+| `AI_BASE_URL` | 覆盖 OpenAI 兼容服务的 base URL，默认 `https://api.deepseek.com`；换供应商时修改 |
+| `AI_MODEL` | 覆盖对话模型名，默认 `deepseek-chat`；只影响聊天模型，与 RAG embedding 的本地哈希模型/配置相互独立 |
+| `MCP_SELF_URL` | 可选，机器人通过 MCP 调自身时的内部地址；默认 `http://localhost:${server.port}`，会跟随 `SERVER_PORT`，云端不再写死 8081 |
 | `CORS_ORIGINS` | 允许的前端来源，逗号分隔 |
 | `FILE_UPLOAD_DIR` | 覆盖 `file.upload-dir` |
 | `LOG_HOME` / `LOG_LEVEL_APP` | 日志目录 / 业务包日志级别（生产用 INFO） |
+
+### AI 环境变量的注意点
+
+- 环境变量只在进程启动时读取。修改 `/opt/spring-blog/app.env` 后必须执行 `systemctl restart spring-blog`；本地用 `setx` 改完后也要新开终端并重启应用。
+- 推荐在云服务器的 `app.env` 里只写真实的 `AI_API_KEY`；`AI_BASE_URL`、`AI_MODEL` 不改就使用默认的 DeepSeek 配置。
+- 不要把真实 Key 写入仓库、截图或日志；`app.env` 权限保持 `600`。
+- 若切换了端口，`SERVER_PORT` 与 Nginx 的 `proxy_pass` 必须一起改；MCP 自连接地址会自动使用新的 `${server.port}`，只有特殊网络隔离场景才需要显式覆盖 `MCP_SELF_URL`。
 
 ## 已知待办
 

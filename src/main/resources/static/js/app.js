@@ -428,8 +428,8 @@ const AiAssistant = {
 
         document.body.insertAdjacentHTML('beforeend', `
             <button class="ai-fab" id="aiFab" title="AI 助手">🤖</button>
-            <div class="ai-panel" id="aiPanel">
-                <div class="ai-header">
+            <div class="ai-panel" id="aiPanel" role="dialog" aria-label="大衍神君 AI 助手">
+                <div class="ai-header" id="aiHeader" title="按住标题栏拖动窗口，双击复位">
                     <div class="ai-header-info">
                         <div class="ai-header-avatar">🤖<span class="ai-status-dot"></span></div>
                         <div>
@@ -437,7 +437,10 @@ const AiAssistant = {
                             <div class="ai-header-sub">在线 · 找文章 / 看排行 / 总结内容</div>
                         </div>
                     </div>
-                    <button class="ai-close" id="aiClose" title="关闭">✕</button>
+                    <div class="ai-header-actions">
+                        <span class="ai-drag-badge" aria-hidden="true">⠿</span>
+                        <button class="ai-close" id="aiClose" title="关闭" aria-label="关闭 AI 助手">✕</button>
+                    </div>
                 </div>
                 <div class="ai-messages" id="aiMessages"></div>
                 <div class="ai-login-tip" id="aiLoginTip" style="display:none">
@@ -461,6 +464,8 @@ const AiAssistant = {
         document.getElementById('aiFab').addEventListener('click', () => this.toggle());
         document.getElementById('aiClose').addEventListener('click', () => this.toggle());
         document.getElementById('aiSend').addEventListener('click', () => this.send());
+        this.bindDrag();
+        window.addEventListener('resize', () => this.onViewportResize());
 
         const input = document.getElementById('aiInput');
         input.addEventListener('keydown', (e) => {
@@ -482,12 +487,147 @@ const AiAssistant = {
         });
     },
 
+    /** 拖动后的面板位置（视口像素）持久化，刷新页面后仍停留在用户放置的位置。 */
+    positionKey: 'aiAssistantPanelPosition',
+    dragState: null,
+
+    /**
+     * 标题栏拖动：pointer 事件同时覆盖鼠标、触屏和触控板。
+     * 面板使用 fixed + 动态 left/top；所有位置都会夹在视口内，避免拖出屏幕后找不回来。
+     */
+    bindDrag() {
+        const panel = document.getElementById('aiPanel');
+        const header = document.getElementById('aiHeader');
+        const margin = 10;
+        const clamp = (value, min, max) => Math.max(min, Math.min(value, Math.max(min, max)));
+        const isMobile = () => window.matchMedia('(max-width: 480px)').matches;
+
+        const finish = (e) => {
+            const drag = this.dragState;
+            if (!drag || e.pointerId !== drag.pointerId) return;
+            this.dragState = null;
+            panel.classList.remove('dragging');
+            header.classList.remove('dragging');
+            try { header.releasePointerCapture(drag.pointerId); } catch (_) { /* 已自动释放时忽略 */ }
+            if (drag.moved) this.savePanelPosition(parseFloat(panel.style.left), parseFloat(panel.style.top));
+        };
+
+        header.addEventListener('pointerdown', (e) => {
+            if (e.button !== 0 || isMobile()) return;
+            if (e.target.closest('button, a, input, textarea')) return;
+            // 先暂停入场动画再取 rect，避免 transform 让起点和最终布局产生偏差。
+            panel.classList.add('dragging');
+            header.classList.add('dragging');
+            const rect = panel.getBoundingClientRect();
+            this.dragState = {
+                pointerId: e.pointerId,
+                startX: e.clientX,
+                startY: e.clientY,
+                left: rect.left,
+                top: rect.top,
+                moved: false
+            };
+            try { header.setPointerCapture(e.pointerId); } catch (_) { /* 不支持捕获时仍可移动 */ }
+            e.preventDefault();
+        });
+
+        header.addEventListener('pointermove', (e) => {
+            const drag = this.dragState;
+            if (!drag || e.pointerId !== drag.pointerId) return;
+            const dx = e.clientX - drag.startX;
+            const dy = e.clientY - drag.startY;
+            if (Math.abs(dx) + Math.abs(dy) > 2) drag.moved = true;
+            const left = clamp(drag.left + dx, margin, window.innerWidth - panel.offsetWidth - margin);
+            const top = clamp(drag.top + dy, margin, window.innerHeight - panel.offsetHeight - margin);
+            panel.style.left = left + 'px';
+            panel.style.top = top + 'px';
+            panel.style.right = 'auto';
+            panel.style.bottom = 'auto';
+        });
+
+        header.addEventListener('pointerup', finish);
+        header.addEventListener('pointercancel', finish);
+        header.addEventListener('lostpointercapture', finish);
+
+        header.addEventListener('dblclick', (e) => {
+            if (e.target.closest('button, a, input, textarea') || isMobile()) return;
+            this.resetPanelPosition();
+        });
+    },
+
+    savePanelPosition(left, top) {
+        if (!Number.isFinite(left) || !Number.isFinite(top)) return;
+        try {
+            localStorage.setItem(this.positionKey, JSON.stringify({
+                left: Math.round(left),
+                top: Math.round(top)
+            }));
+        } catch (_) { /* 隐私模式/存储被禁用时，仅影响刷新后的位置恢复 */ }
+    },
+
+    restorePanelPosition() {
+        const panel = document.getElementById('aiPanel');
+        if (!panel || window.matchMedia('(max-width: 480px)').matches) return;
+        let saved = null;
+        try { saved = JSON.parse(localStorage.getItem(this.positionKey) || 'null'); } catch (_) { saved = null; }
+        if (!saved || !Number.isFinite(saved.left) || !Number.isFinite(saved.top)) return;
+        panel.style.left = saved.left + 'px';
+        panel.style.top = saved.top + 'px';
+        panel.style.right = 'auto';
+        panel.style.bottom = 'auto';
+        this.clampPanelPosition();
+    },
+
+    clampPanelPosition() {
+        const panel = document.getElementById('aiPanel');
+        if (!panel || !panel.classList.contains('show') || !panel.style.left) return;
+        const margin = 10;
+        const left = Math.max(margin, Math.min(parseFloat(panel.style.left), window.innerWidth - panel.offsetWidth - margin));
+        const top = Math.max(margin, Math.min(parseFloat(panel.style.top), window.innerHeight - panel.offsetHeight - margin));
+        panel.style.left = Math.max(margin, left) + 'px';
+        panel.style.top = Math.max(margin, top) + 'px';
+    },
+
+    resetPanelPosition() {
+        const panel = document.getElementById('aiPanel');
+        if (!panel) return;
+        panel.style.left = '';
+        panel.style.top = '';
+        panel.style.right = '';
+        panel.style.bottom = '';
+        try { localStorage.removeItem(this.positionKey); } catch (_) { /* 忽略存储异常 */ }
+    },
+
+    onViewportResize() {
+        const panel = document.getElementById('aiPanel');
+        if (!panel || !panel.classList.contains('show')) return;
+        if (window.matchMedia('(max-width: 480px)').matches) {
+            // 移动端 CSS 会让面板全屏；清掉拖动留下的内联坐标，但保留存储，回到桌面宽度时还能恢复。
+            panel.style.left = '';
+            panel.style.top = '';
+            panel.style.right = '';
+            panel.style.bottom = '';
+        } else if (panel.style.left) {
+            this.clampPanelPosition();
+        } else {
+            this.restorePanelPosition();
+        }
+    },
+
     toggle() {
         const panel = document.getElementById('aiPanel');
         const show = !panel.classList.contains('show');
         panel.classList.toggle('show', show);
         if (!show) return;
 
+        if (window.matchMedia('(max-width: 480px)').matches) {
+            panel.style.left = '';
+            panel.style.top = '';
+            panel.style.right = '';
+            panel.style.bottom = '';
+        } else {
+            this.restorePanelPosition();
+        }
         this.refreshLoginState();
         if (!this.welcomed) {
             this.welcomed = true;

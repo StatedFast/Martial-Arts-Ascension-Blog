@@ -150,8 +150,12 @@ DB_PASSWORD=${DB_PASS}
 # JWT（务必保密，泄露等于任何人可伪造登录态）
 JWT_SECRET=${JWT_SECRET}
 
-# AI 助手：填 DeepSeek/通义等 OpenAI 兼容服务的 Key；不填则 AI 功能不可用
+# AI 助手：填 DeepSeek/通义等 OpenAI 兼容服务的 Key；不填则 AI 功能不可用。
+# 代码同时接受 AI_API_KEY 与 DEEPSEEK_API_KEY，两者都配置时 AI_API_KEY 优先。
 AI_API_KEY=not-set
+# OpenAI 兼容模型地址与模型名；换供应商时同步修改这两项并重启服务
+AI_BASE_URL=https://api.deepseek.com
+AI_MODEL=deepseek-chat
 
 # 日志
 LOG_HOME=${APP_DIR}/logs

@@ -70,6 +70,28 @@
         <appender-ref ref="OPERATION_FILE"/>
     </logger>
 
+    <!-- ==================== RAG 问答日志（独立文件） ==================== -->
+    <!-- 由 RagQaLogService.record() 异步写入 RAG_QA_LOG；只包含耗时、状态、字符数等元数据，
+         不写问题、回答或错误正文，也不进入应用日志/操作日志。
+         同时输出到控制台便于开发时即时看到；因为不写正文，终端里也不会出现敏感内容。 -->
+    <appender name="RAG_QA_FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
+        <rollingPolicy class="ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy">
+            <fileNamePattern>${LOG_HOME}/rag-qa/%d{yyyy-MM-dd}-%i-log.log</fileNamePattern>
+            <maxFileSize>${MAX_FILE_SIZE}</maxFileSize>
+            <maxHistory>${MAX_HISTORY}</maxHistory>
+            <totalSizeCap>${TOTAL_SIZE_CAP}</totalSizeCap>
+        </rollingPolicy>
+        <encoder>
+            <pattern>${LOG_PATTERN}</pattern>
+            <charset>UTF-8</charset>
+        </encoder>
+    </appender>
+
+    <logger name="RAG_QA_LOG" level="INFO" additivity="false">
+        <appender-ref ref="CONSOLE"/>
+        <appender-ref ref="RAG_QA_FILE"/>
+    </logger>
+
     <!-- MyBatis SQL 日志默认关闭（应用包为 DEBUG，Mapper 包单独压到 INFO，避免刷爆日志文件） -->
     <logger name="spring.ai.example.spring_ai_demo.mapper" level="INFO"/>
 

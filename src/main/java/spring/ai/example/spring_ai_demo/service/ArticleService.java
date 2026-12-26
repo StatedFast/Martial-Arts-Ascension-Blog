@@ -45,8 +45,8 @@ public interface ArticleService extends IService<Article> {
     /** 我发布的文章（含草稿，status 为 null 时不过滤） */
     Page<Article> getMyArticles(Long userId, int page, int size, Integer status);
 
-    /** 删除文章 */
-    boolean deleteArticle(Long userId, Long articleId);
+    /** 删除文章：管理员可删任意文章，其他用户只能删自己的文章 */
+    boolean deleteArticle(Long userId, String role, Long articleId);
 
     /** 增加浏览量（异步） */
     void incrementViewCount(Long articleId);

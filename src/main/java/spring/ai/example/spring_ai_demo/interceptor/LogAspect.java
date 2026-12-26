@@ -53,7 +53,17 @@ public class LogAspect {
     public void controllerPointcut() {
     }
 
-    @Around("controllerPointcut()")
+    /**
+     * 这些接口的参数/返回值包含用户问题、回答、检索正文或由 AI 生成的日志明文。
+     * 它们已由 RagChatService/RagQaLogService 做专门的脱敏、截断和加密，不能再进入通用的操作日志。
+     */
+    @Pointcut("within(spring.ai.example.spring_ai_demo.controller.AiController) || " +
+            "execution(* spring.ai.example.spring_ai_demo.controller.RagAdminController.search(..)) || " +
+            "execution(* spring.ai.example.spring_ai_demo.controller.RagAdminController.qaLogs(..))")
+    public void contentEndpointPointcut() {
+    }
+
+    @Around("controllerPointcut() && !contentEndpointPointcut()")
     public Object around(ProceedingJoinPoint point) throws Throwable {
         long startTime = System.currentTimeMillis();
         Object result = null;

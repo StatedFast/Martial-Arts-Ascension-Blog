@@ -18,6 +18,7 @@ import spring.ai.example.spring_ai_demo.rag.model.RagSearchRequest;
 import spring.ai.example.spring_ai_demo.rag.model.RetrievedChunk;
 import spring.ai.example.spring_ai_demo.rag.repository.RagChunkRepository;
 import spring.ai.example.spring_ai_demo.rag.service.RagIngestionService;
+import spring.ai.example.spring_ai_demo.rag.service.RagQaLogService;
 import spring.ai.example.spring_ai_demo.rag.service.RagRetrievalService;
 
 import java.util.LinkedHashMap;
@@ -40,6 +41,7 @@ public class RagAdminController {
     private final RagRetrievalService retrievalService;
     private final RagRetrievalProperties retrievalProperties;
     private final RagEmbeddingClient embeddingClient;
+    private final RagQaLogService qaLogService;
 
     /**
      * 同步执行一次采集并返回审计报告；mode 默认 INCREMENTAL。
@@ -159,6 +161,21 @@ public class RagAdminController {
         data.put("count", chunks.size());
         data.put("items", chunks);
         return Result.success(data);
+    }
+
+    /**
+     * 管理员查看 RAG 问答日志。默认不返回问题、回答预览和错误明文；
+     * 只有显式传 reveal=true 才按字段解密，便于排障后立即停止明文暴露。
+     */
+    @GetMapping("/qa-logs")
+    public Result<?> qaLogs(@RequestAttribute("role") String role,
+                            @RequestParam(defaultValue = "1") int page,
+                            @RequestParam(defaultValue = "20") int size,
+                            @RequestParam(defaultValue = "false") boolean reveal) {
+        if (!isAdmin(role)) {
+            return Result.forbidden("仅管理员可查看 RAG 问答日志");
+        }
+        return Result.success(qaLogService.list(page, size, reveal));
     }
 
     private boolean isAdmin(String role) {
