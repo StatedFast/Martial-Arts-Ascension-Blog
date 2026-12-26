@@ -211,3 +211,55 @@ CREATE TABLE IF NOT EXISTS blog_approval_request (
     KEY idx_approval_applicant (applicant_id),
     KEY idx_approval_article (article_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ==================== RAG 采集与清洗（第一步：规范化文档，不含分块/向量） ====================
+-- rag_document 是可重建的派生数据：源仍以 MySQL 的 blog_article 为准。
+-- 只保存 status=1 且 deleted=0 的文章；文章转为草稿/逻辑删除后，对账会移除此表记录。
+CREATE TABLE IF NOT EXISTS rag_document (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    source_type VARCHAR(32) NOT NULL,
+    source_id BIGINT NOT NULL,
+    title VARCHAR(255) NOT NULL,
+    summary VARCHAR(500),
+    author_id BIGINT,
+    author_name VARCHAR(100),
+    category VARCHAR(64) NOT NULL,
+    tags_json TEXT NOT NULL,
+    visibility VARCHAR(16) NOT NULL,
+    source_format VARCHAR(16) NOT NULL,
+    canonical_url VARCHAR(255),
+    source_created_at DATETIME(6) NOT NULL,
+    source_updated_at DATETIME(6) NOT NULL,
+    content_hash CHAR(64) NOT NULL,
+    schema_version VARCHAR(32) NOT NULL,
+    blocks_json LONGTEXT NOT NULL,
+    plain_text LONGTEXT NOT NULL,
+    block_count INT NOT NULL,
+    indexed_at DATETIME(6) NOT NULL,
+    UNIQUE KEY uk_rag_document_source (source_type, source_id),
+    KEY idx_rag_document_visibility (visibility, category)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 每次全量/增量同步的审计汇总；失败文章不会阻塞其他文章，但会让本次状态为 PARTIAL。
+CREATE TABLE IF NOT EXISTS rag_ingestion_run (
+    run_id CHAR(36) PRIMARY KEY,
+    mode VARCHAR(24) NOT NULL,
+    status VARCHAR(16) NOT NULL,
+    started_at DATETIME(6) NOT NULL,
+    finished_at DATETIME(6),
+    scanned_count INT NOT NULL DEFAULT 0,
+    created_count INT NOT NULL DEFAULT 0,
+    updated_count INT NOT NULL DEFAULT 0,
+    skipped_count INT NOT NULL DEFAULT 0,
+    removed_count INT NOT NULL DEFAULT 0,
+    failed_count INT NOT NULL DEFAULT 0,
+    error_message VARCHAR(1000),
+    KEY idx_rag_ingestion_run_started (started_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 增量游标只保存源库本地时间（与 blog_article.update_time 同一时钟），不存 UTC，避免时区漂移。
+CREATE TABLE IF NOT EXISTS rag_ingestion_checkpoint (
+    pipeline_key VARCHAR(64) PRIMARY KEY,
+    last_source_updated_at DATETIME(6) NOT NULL,
+    updated_at DATETIME(6) NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
