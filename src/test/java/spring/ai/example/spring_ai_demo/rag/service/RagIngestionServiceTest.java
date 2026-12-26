@@ -33,6 +33,7 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -49,6 +50,8 @@ class RagIngestionServiceTest {
     private RagDocumentRepository documentRepository;
     @Mock
     private RagIngestionRunRepository runRepository;
+    @Mock
+    private RagIndexingService indexingService;
 
     private final ContentCleaner cleaner = new ContentCleaner();
     private final RagDocumentNormalizer normalizer = new RagDocumentNormalizer("Asia/Shanghai");
@@ -57,7 +60,7 @@ class RagIngestionServiceTest {
     @BeforeEach
     void setUp() {
         service = new RagIngestionService(sourceRepository, documentRepository, runRepository,
-                cleaner, normalizer, new RagIngestionProperties());
+                cleaner, normalizer, indexingService, new RagIngestionProperties());
     }
 
     @Test
@@ -106,6 +109,8 @@ class RagIngestionServiceTest {
         verify(documentRepository).insert(inserted.capture());
         assertThat(inserted.getValue().getTitle()).isEqualTo("文章1");
         verify(documentRepository).update(any(RagDocument.class));
+        verify(indexingService, times(2)).indexDocument(any(RagDocument.class));
+        verify(indexingService, times(99)).ensureIndexed(any(RagDocument.class));
         verify(runRepository).insertRunning(eq(report.getRunId()), eq(IngestionMode.FULL), any(Instant.class));
         verify(runRepository).finish(report);
         verify(runRepository, never()).saveCheckpoint(anyString(), any(LocalDateTime.class));
@@ -137,6 +142,7 @@ class RagIngestionServiceTest {
         verify(runRepository).saveCheckpoint(PIPELINE_KEY, LocalDateTime.of(2026, 12, 26, 10, 1));
         verify(documentRepository, never()).insert(any());
         verify(documentRepository, never()).update(any());
+        verify(indexingService).ensureIndexed(any(RagDocument.class));
     }
 
     @Test

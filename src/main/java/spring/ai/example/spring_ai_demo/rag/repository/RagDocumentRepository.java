@@ -9,6 +9,7 @@ import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Repository;
 import spring.ai.example.spring_ai_demo.rag.model.RagDocument;
 import spring.ai.example.spring_ai_demo.rag.model.RagDocumentSummary;
+import spring.ai.example.spring_ai_demo.rag.model.RagBlock;
 
 import java.time.Instant;
 import java.time.LocalDateTime;
@@ -27,6 +28,7 @@ public class RagDocumentRepository {
 
     private static final int DELETE_CHUNK_SIZE = 500;
     private static final TypeReference<List<String>> TAGS_TYPE = new TypeReference<>() { };
+    private static final TypeReference<List<RagBlock>> BLOCKS_TYPE = new TypeReference<>() { };
 
     private final JdbcTemplate jdbcTemplate;
     private final ObjectMapper objectMapper;
@@ -36,6 +38,13 @@ public class RagDocumentRepository {
                 "SELECT content_hash FROM rag_document WHERE source_type = ? AND source_id = ?",
                 (rs, rowNum) -> rs.getString(1), sourceType, sourceId);
         return hashes.stream().findFirst();
+    }
+
+    public Optional<Long> findIdBySource(String sourceType, long sourceId) {
+        List<Long> ids = jdbcTemplate.query(
+                "SELECT id FROM rag_document WHERE source_type = ? AND source_id = ?",
+                (rs, rowNum) -> rs.getLong(1), sourceType, sourceId);
+        return ids.stream().findFirst();
     }
 
     public void insert(RagDocument document) {
@@ -128,6 +137,47 @@ public class RagDocumentRepository {
     public long count() {
         Long count = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM rag_document", Long.class);
         return count == null ? 0L : count;
+    }
+
+    /**
+     * 为分块/向量化提供一个文档的完整内容；只用于离线构建，不直接暴露给普通 API。
+     */
+    public List<RagDocument> findAllDocuments() {
+        return jdbcTemplate.query(
+                "SELECT id, source_type, source_id, title, summary, author_id, author_name, category, " +
+                        "tags_json, visibility, source_format, canonical_url, source_created_at, " +
+                        "source_updated_at, content_hash, schema_version, blocks_json, plain_text, " +
+                        "block_count, indexed_at FROM rag_document ORDER BY id",
+                (rs, rowNum) -> RagDocument.builder()
+                        .sourceType(rs.getString("source_type"))
+                        .sourceId(rs.getLong("source_id"))
+                        .title(rs.getString("title"))
+                        .summary(rs.getString("summary"))
+                        .authorId(rs.getObject("author_id", Long.class))
+                        .authorName(rs.getString("author_name"))
+                        .category(rs.getString("category"))
+                        .tags(readTags(rs.getString("tags_json")))
+                        .visibility(rs.getString("visibility"))
+                        .sourceFormat(rs.getString("source_format"))
+                        .canonicalUrl(rs.getString("canonical_url"))
+                        .createdAt(utcInstant(rs.getObject("source_created_at", LocalDateTime.class)))
+                        .updatedAt(utcInstant(rs.getObject("source_updated_at", LocalDateTime.class)))
+                        .contentHash(rs.getString("content_hash"))
+                        .schemaVersion(rs.getString("schema_version"))
+                        .blocks(readBlocks(rs.getString("blocks_json")))
+                        .plainText(rs.getString("plain_text"))
+                        .blockCount(rs.getInt("block_count"))
+                        .indexedAt(utcInstant(rs.getObject("indexed_at", LocalDateTime.class)))
+                        .build());
+    }
+
+    private List<RagBlock> readBlocks(String json) {
+        try {
+            List<RagBlock> blocks = objectMapper.readValue(json, BLOCKS_TYPE);
+            return blocks == null ? List.of() : blocks;
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("rag_document.blocks_json 反序列化失败", e);
+        }
     }
 
     private String writeJson(Object value) {

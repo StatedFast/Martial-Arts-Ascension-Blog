@@ -1,8 +1,6 @@
 package spring.ai.example.spring_ai_demo.controller;
 
 import jakarta.validation.Valid;
-import org.springframework.ai.chat.client.ChatClient;
-import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestAttribute;
@@ -13,11 +11,11 @@ import reactor.core.publisher.Flux;
 import spring.ai.example.spring_ai_demo.annotation.RateLimit;
 import spring.ai.example.spring_ai_demo.common.Result;
 import spring.ai.example.spring_ai_demo.dto.AiChatDTO;
-
-import java.util.Map;
+import spring.ai.example.spring_ai_demo.rag.model.RagChatResult;
+import spring.ai.example.spring_ai_demo.rag.service.RagChatService;
 
 /**
- * AI 助手接口（Agent = LLM + 工具 + 记忆）
+ * AI 助手接口（RAG：显式向量检索 + LLM + MCP 工具 + 记忆）
  *
  * 所有接口需要登录（JWT）：
  * - 登录用户 ID 通过 ToolContext 传给工具，用于个人数据隔离
@@ -28,27 +26,21 @@ import java.util.Map;
 @RequestMapping("/api/ai")
 public class AiController {
 
-    private final ChatClient chatClient;
+    private final RagChatService ragChatService;
 
-    public AiController(ChatClient chatClient) {
-        this.chatClient = chatClient;
+    public AiController(RagChatService ragChatService) {
+        this.ragChatService = ragChatService;
     }
 
     /**
-     * 同步对话：模型自动决定是否调用博客工具，多轮对话带记忆
+     * 同步对话：先检索 rag_chunk 向量，再交给模型回答并返回引用；多轮对话带记忆
      */
     @RateLimit(limit = 10, window = 60, message = "AI 请求过于频繁，请稍后再试")
     @PostMapping("/chat")
     public Result<?> chat(@RequestAttribute("userId") Long userId,
                           @Valid @RequestBody AiChatDTO dto) {
-        String conversationId = resolveConversationId(userId, dto.getConversationId());
-        String reply = chatClient.prompt()
-                .user(dto.getMessage())
-                .toolContext(Map.of("userId", userId))
-                .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, conversationId))
-                .call()
-                .content();
-        return Result.success(Map.of("reply", reply, "conversationId", conversationId));
+        RagChatResult result = ragChatService.chat(userId, dto);
+        return Result.success(result);
     }
 
     /**
@@ -58,22 +50,6 @@ public class AiController {
     @PostMapping(value = "/chat/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public Flux<String> chatStream(@RequestAttribute("userId") Long userId,
                                    @Valid @RequestBody AiChatDTO dto) {
-        String conversationId = resolveConversationId(userId, dto.getConversationId());
-        return chatClient.prompt()
-                .user(dto.getMessage())
-                .toolContext(Map.of("userId", userId))
-                .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, conversationId))
-                .stream()
-                .content();
-    }
-
-    /**
-     * 会话 ID 规则：不传 conversationId 时每个用户一个默认会话；传了则按用户+会话隔离
-     */
-    private String resolveConversationId(Long userId, String conversationId) {
-        if (conversationId == null || conversationId.isBlank()) {
-            return "user-" + userId;
-        }
-        return "user-" + userId + "-" + conversationId;
+        return ragChatService.chatStream(userId, dto);
     }
 }

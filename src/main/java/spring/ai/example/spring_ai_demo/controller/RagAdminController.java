@@ -4,14 +4,21 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestAttribute;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import spring.ai.example.spring_ai_demo.common.Result;
+import spring.ai.example.spring_ai_demo.rag.config.RagRetrievalProperties;
+import spring.ai.example.spring_ai_demo.rag.embedding.RagEmbeddingClient;
 import spring.ai.example.spring_ai_demo.rag.model.IngestionMode;
 import spring.ai.example.spring_ai_demo.rag.model.IngestionReport;
 import spring.ai.example.spring_ai_demo.rag.model.RagDocumentSummary;
+import spring.ai.example.spring_ai_demo.rag.model.RagSearchRequest;
+import spring.ai.example.spring_ai_demo.rag.model.RetrievedChunk;
+import spring.ai.example.spring_ai_demo.rag.repository.RagChunkRepository;
 import spring.ai.example.spring_ai_demo.rag.service.RagIngestionService;
+import spring.ai.example.spring_ai_demo.rag.service.RagRetrievalService;
 
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -29,6 +36,10 @@ public class RagAdminController {
     private static final String ADMIN_ROLE = "ADMIN";
 
     private final RagIngestionService ingestionService;
+    private final RagChunkRepository chunkRepository;
+    private final RagRetrievalService retrievalService;
+    private final RagRetrievalProperties retrievalProperties;
+    private final RagEmbeddingClient embeddingClient;
 
     /**
      * 同步执行一次采集并返回审计报告；mode 默认 INCREMENTAL。
@@ -106,7 +117,47 @@ public class RagAdminController {
         data.put("running", ingestionService.isRunning());
         data.put("documentCount", ingestionService.countDocuments());
         data.put("publishedArticleCount", ingestionService.countPublishedArticles());
+        data.put("embeddingModel", embeddingClient.modelId());
+        data.put("chunkCount", chunkRepository.countAll());
+        data.put("embeddedChunkCount", chunkRepository.countEmbeddingsByModel(embeddingClient.modelId()));
+        data.put("embeddingCount", chunkRepository.countAllEmbeddings());
         data.put("recentRuns", ingestionService.recentRuns(10));
+        return Result.success(data);
+    }
+
+    /**
+     * 强制重分块并重新生成向量。采集的幂等跳过不会发现分块参数/模型变化，所以改配置后调用这里。
+     */
+    @PostMapping("/reindex")
+    public Result<?> reindex(@RequestAttribute("role") String role) {
+        if (!isAdmin(role)) {
+            return Result.forbidden("仅管理员可重建知识库索引");
+        }
+        try {
+            return Result.success("索引重建完成", ingestionService.rebuildIndex());
+        } catch (IllegalStateException e) {
+            return Result.error(409, e.getMessage());
+        }
+    }
+
+    /**
+     * 管理员调试检索：返回带相似度、文章元数据、章节路径和摘要的命中片段，便于和 AI 回答的 [n] 对照。
+     */
+    @PostMapping("/search")
+    public Result<?> search(@RequestAttribute("role") String role,
+                            @RequestBody RagSearchRequest request) {
+        if (!isAdmin(role)) {
+            return Result.forbidden("仅管理员可调试检索");
+        }
+        if (request == null || request.query() == null || request.query().isBlank()) {
+            return Result.error(400, "query 不能为空");
+        }
+        int topK = request.topK() == null ? retrievalProperties.getTopK() : request.topK();
+        List<RetrievedChunk> chunks = retrievalService.retrieve(request.query(), topK);
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("query", request.query());
+        data.put("count", chunks.size());
+        data.put("items", chunks);
         return Result.success(data);
     }
 

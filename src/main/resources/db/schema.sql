@@ -263,3 +263,37 @@ CREATE TABLE IF NOT EXISTS rag_ingestion_checkpoint (
     last_source_updated_at DATETIME(6) NOT NULL,
     updated_at DATETIME(6) NOT NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 第二步：把 rag_document 切成可检索的片段。chunk 是 rag_document 的派生数据，
+-- 文章下架/删除时随 rag_document 一并删除，因而不会参与后续检索。
+CREATE TABLE IF NOT EXISTS rag_chunk (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    document_id BIGINT NOT NULL,
+    source_type VARCHAR(32) NOT NULL,
+    source_id BIGINT NOT NULL,
+    chunk_index INT NOT NULL,
+    title VARCHAR(255) NOT NULL,
+    heading_path VARCHAR(1000) NOT NULL DEFAULT '',
+    chunk_text LONGTEXT NOT NULL,
+    char_count INT NOT NULL,
+    content_hash CHAR(64) NOT NULL,
+    created_at DATETIME(6) NOT NULL,
+    updated_at DATETIME(6) NOT NULL,
+    UNIQUE KEY uk_rag_chunk_document_index (document_id, chunk_index),
+    KEY idx_rag_chunk_source (source_type, source_id),
+    CONSTRAINT fk_rag_chunk_document FOREIGN KEY (document_id)
+        REFERENCES rag_document(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 第三步：向量与模型绑定。当前使用 JSON 向量 + Java 余弦相似度，不依赖 pgvector；
+-- 以后换向量库只需替换 RagChunkRepository 的检索实现，chunk/业务表不用改。
+CREATE TABLE IF NOT EXISTS rag_chunk_embedding (
+    chunk_id BIGINT NOT NULL PRIMARY KEY,
+    model VARCHAR(128) NOT NULL,
+    dimension INT NOT NULL,
+    vector_json LONGTEXT NOT NULL,
+    created_at DATETIME(6) NOT NULL,
+    KEY idx_rag_embedding_model (model),
+    CONSTRAINT fk_rag_embedding_chunk FOREIGN KEY (chunk_id)
+        REFERENCES rag_chunk(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

@@ -50,6 +50,7 @@ public class RagIngestionService {
     private final RagIngestionRunRepository runRepository;
     private final ContentCleaner contentCleaner;
     private final RagDocumentNormalizer documentNormalizer;
+    private final RagIndexingService indexingService;
     private final RagIngestionProperties properties;
 
     private final ReentrantLock runLock = new ReentrantLock();
@@ -186,11 +187,15 @@ public class RagIngestionService {
         if (existingHash == null) {
             documentRepository.insert(document);
             counters.created++;
+            indexingService.indexDocument(document);
         } else if (existingHash.equals(document.getContentHash())) {
             counters.skipped++;
+            // 已有文档在升级到 RAG 问答时可能还没有 chunk/embedding；未变化也要补齐。
+            indexingService.ensureIndexed(document);
         } else {
             documentRepository.update(document);
             counters.updated++;
+            indexingService.indexDocument(document);
         }
     }
 
@@ -266,6 +271,20 @@ public class RagIngestionService {
 
     public long countPublishedArticles() {
         return sourceRepository.countPublished();
+    }
+
+    /**
+     * 管理员手工强制重建分块与向量；与采集共用锁，避免同时读写同一批文档的派生表。
+     */
+    public RagIndexingService.IndexRebuildResult rebuildIndex() {
+        if (!runLock.tryLock()) {
+            throw new IllegalStateException("已有 RAG 采集任务在运行，请稍后重试");
+        }
+        try {
+            return indexingService.reindexAll();
+        } finally {
+            runLock.unlock();
+        }
     }
 
     private static final class Counters {
