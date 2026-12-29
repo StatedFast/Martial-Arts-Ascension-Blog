@@ -4,7 +4,6 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import spring.ai.example.spring_ai_demo.rag.config.RagRetrievalProperties;
 import spring.ai.example.spring_ai_demo.rag.embedding.RagEmbeddingClient;
-import spring.ai.example.spring_ai_demo.rag.embedding.RagVectors;
 import spring.ai.example.spring_ai_demo.rag.model.RagChunkSearchRow;
 import spring.ai.example.spring_ai_demo.rag.model.RetrievedChunk;
 import spring.ai.example.spring_ai_demo.rag.repository.RagChunkRepository;
@@ -16,7 +15,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 显式向量检索：问题 -> embedding -> 余弦相似度 -> 阈值 -> 每篇限流 -> Top-K。
+ * 显式向量检索：问题 -> embedding -> pgvector HNSW 候选 -> 阈值 -> 每篇限流 -> Top-K。
  *
  * <p>不依赖 ChatClient 的自动工具选择，因此即使模型不主动调用工具，也会先拿到相关片段；
  * 检索结果仍然会作为资料交给模型，模型保留 MCP 工具用于排行、统计等非语义查询。
@@ -46,17 +45,18 @@ public class RagRetrievalService {
             return List.of();
         }
         float[] queryVector = queryVectors.get(0);
-        List<RagChunkSearchRow> rows = chunkRepository.findSearchableRows(embeddingClient.modelId());
+        int safeTopK = Math.max(1, Math.min(topK, Math.max(1, properties.getMaxTopK())));
+        int candidateLimit = Math.max(safeTopK * Math.max(1, properties.getCandidateMultiplier()),
+                Math.max(1, properties.getMinCandidateLimit()));
+        List<RagChunkSearchRow> rows = chunkRepository.searchSimilar(
+                embeddingClient.modelId(), queryVector, candidateLimit);
         if (rows.isEmpty()) {
             return List.of();
         }
 
         List<ScoredRow> scored = new ArrayList<>(rows.size());
         for (RagChunkSearchRow row : rows) {
-            if (row.embedding() == null || row.embedding().length != queryVector.length) {
-                continue;
-            }
-            double score = RagVectors.cosine(queryVector, row.embedding());
+            double score = row.score();
             if (Double.isFinite(score) && score >= properties.getMinScore()) {
                 scored.add(new ScoredRow(row, score));
             }
@@ -64,7 +64,6 @@ public class RagRetrievalService {
         scored.sort(Comparator.comparingDouble(ScoredRow::score).reversed()
                 .thenComparingLong(item -> item.row().chunkId()));
 
-        int safeTopK = Math.max(1, Math.min(topK, Math.max(1, properties.getMaxTopK())));
         int perDocument = Math.max(1, properties.getMaxPerDocument());
         Map<Long, Integer> perDocumentCount = new HashMap<>();
         List<RetrievedChunk> results = new ArrayList<>(safeTopK);

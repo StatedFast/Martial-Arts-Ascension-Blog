@@ -1,5 +1,7 @@
 # RAG 问答日志与聊天窗改造说明
 
+> **存储变更（2026-12-30）**：`rag_qa_log` 和 RAG 其余五张表已迁到 PostgreSQL + pgvector；代码不再读写 MySQL 旧表，旧 QA 日志未迁移。本文的日志字段、加密与接口说明仍然适用，存储位置以 [PostgreSQL-pgvector-RAG存储实现说明](PostgreSQL-pgvector-RAG存储实现说明.md) 为准。
+
 ## 1. 这次改了什么
 
 ### 1.1 独立的 RAG 问答日志（只留排障需要的关键信息）

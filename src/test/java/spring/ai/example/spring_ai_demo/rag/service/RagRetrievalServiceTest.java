@@ -14,6 +14,8 @@ import spring.ai.example.spring_ai_demo.rag.repository.RagChunkRepository;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -45,12 +47,12 @@ class RagRetrievalServiceTest {
     void shouldSortByCosineApplyThresholdAndLimitPerDocumentAndTopK() {
         when(embeddingClient.modelId()).thenReturn(MODEL);
         when(embeddingClient.embed(anyList())).thenReturn(List.of(new float[]{1f, 0f}));
-        when(chunkRepository.findSearchableRows(MODEL)).thenReturn(List.of(
-                row(1, 10, 100, "A", "第一章", "alpha", null, new float[]{1f, 0f}),
-                row(2, 10, 100, "A", "第一章", "alpha-dup", null, new float[]{0.8f, 0.6f}),
-                row(3, 20, 101, "B", "第二章", "beta", "/article/101", new float[]{0.7f, 0.7141428f}),
-                row(4, 30, 102, "C", "", "gamma", null, new float[]{0.5f, 0.8660254f}),
-                row(5, 40, 103, "D", "", "irrelevant", null, new float[]{0f, 1f})
+        when(chunkRepository.searchSimilar(eq(MODEL), any(float[].class), eq(20))).thenReturn(List.of(
+                row(1, 10, 100, "A", "第一章", "alpha", null, 1.0),
+                row(2, 10, 100, "A", "第一章", "alpha-dup", null, 0.8),
+                row(3, 20, 101, "B", "第二章", "beta", "/article/101", 0.7),
+                row(4, 30, 102, "C", "", "gamma", null, 0.5),
+                row(5, 40, 103, "D", "", "irrelevant", null, 0.0)
         ));
 
         List<RetrievedChunk> results = service.retrieve("查询");
@@ -70,10 +72,10 @@ class RagRetrievalServiceTest {
         properties.setMaxPerDocument(5);
         when(embeddingClient.modelId()).thenReturn(MODEL);
         when(embeddingClient.embed(anyList())).thenReturn(List.of(new float[]{1f, 0f}));
-        when(chunkRepository.findSearchableRows(MODEL)).thenReturn(List.of(
-                row(1, 10, 100, "A", "", "长".repeat(250), null, new float[]{1f, 0f}),
-                row(2, 20, 100, "A", "", "beta", null, new float[]{0.9f, 0.4358899f}),
-                row(3, 30, 100, "A", "", "gamma", null, new float[]{0.8f, 0.6f})
+        when(chunkRepository.searchSimilar(eq(MODEL), any(float[].class), eq(20))).thenReturn(List.of(
+                row(1, 10, 100, "A", "", "长".repeat(250), null, 1.0),
+                row(2, 20, 100, "A", "", "beta", null, 0.9),
+                row(3, 30, 100, "A", "", "gamma", null, 0.8)
         ));
 
         List<RetrievedChunk> results = service.retrieve("查询", 99);
@@ -93,16 +95,16 @@ class RagRetrievalServiceTest {
         properties.setMinScore(0.99);
         when(embeddingClient.modelId()).thenReturn(MODEL);
         when(embeddingClient.embed(anyList())).thenReturn(List.of(new float[]{1f, 0f}));
-        when(chunkRepository.findSearchableRows(MODEL)).thenReturn(List.of(
-                row(1, 10, 100, "A", "", "alpha", null, new float[]{0.5f, 0.8660254f})
+        when(chunkRepository.searchSimilar(eq(MODEL), any(float[].class), eq(20))).thenReturn(List.of(
+                row(1, 10, 100, "A", "", "alpha", null, 0.5)
         ));
 
         assertThat(service.retrieve("查询")).isEmpty();
     }
 
     private RagChunkSearchRow row(long chunkId, long documentId, long sourceId, String title, String heading,
-                                  String text, String canonicalUrl, float[] embedding) {
+                                  String text, String canonicalUrl, double score) {
         return new RagChunkSearchRow(chunkId, documentId, "BLOG_ARTICLE", sourceId, title, heading, text,
-                canonicalUrl, embedding);
+                canonicalUrl, score);
     }
 }

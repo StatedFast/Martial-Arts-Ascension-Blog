@@ -4,6 +4,8 @@
 
 本次只改本地工作区，**没有执行 git commit，也没有 push**。第一步的范围和实现见 [RAG采集与清洗实现说明](RAG采集与清洗实现说明.md)；面试口径见 [RAG采集与清洗面试讲解](RAG采集与清洗面试讲解.md)。
 
+> **存储变更（2026-12-30）**：RAG 存储已升级为 PostgreSQL + pgvector，向量列为 `vector(384)`，检索在数据库端按余弦距离用 HNSW 排序；MySQL 旧 RAG 表不删但不再使用。本文关于 MySQL `vector_json` 和 Java 余弦检索的描述是升级前的实现记录，当前方案见 [PostgreSQL-pgvector-RAG存储实现说明](PostgreSQL-pgvector-RAG存储实现说明.md)。
+
 ## 0. 先说结论
 
 现在本地链路是：

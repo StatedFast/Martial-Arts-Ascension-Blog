@@ -1,6 +1,7 @@
 package spring.ai.example.spring_ai_demo.config;
 
 import io.modelcontextprotocol.client.McpSyncClient;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
@@ -12,6 +13,7 @@ import java.util.List;
  * 那时 Tomcat 还没开始监听 8081。等应用就绪后再初始化，机器人请求时就能读到 MCP 工具。
  */
 @Component
+@Slf4j
 public class McpClientInitializer {
 
     private final List<McpSyncClient> mcpClients;
@@ -24,7 +26,13 @@ public class McpClientInitializer {
     public void initializeMcpClients() {
         mcpClients.forEach(client -> {
             if (!client.isInitialized()) {
-                client.initialize();
+                try {
+                    client.initialize();
+                } catch (Exception e) {
+                    // 自连接 MCP 是增强能力，不是应用启动的硬前提；测试（MOCK 环境无 Tomcat）也应能加载上下文。
+                    log.warn("MCP self client initialization failed; chat will continue without MCP tools: {}",
+                            e.getMessage());
+                }
             }
         });
     }

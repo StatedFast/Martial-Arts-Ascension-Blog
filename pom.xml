@@ -111,6 +111,13 @@
 			<scope>runtime</scope>
 		</dependency>
 
+		<!-- PostgreSQL：只承载 RAG 派生数据、向量和检索；博客源数据仍在 MySQL -->
+		<dependency>
+			<groupId>org.postgresql</groupId>
+			<artifactId>postgresql</artifactId>
+			<scope>runtime</scope>
+		</dependency>
+
 		<!-- Jackson JSR310 (Java 8 时间支持) -->
 		<dependency>
 			<groupId>com.fasterxml.jackson.datatype</groupId>

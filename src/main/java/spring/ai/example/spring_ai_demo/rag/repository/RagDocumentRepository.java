@@ -30,18 +30,22 @@ public class RagDocumentRepository {
     private static final TypeReference<List<String>> TAGS_TYPE = new TypeReference<>() { };
     private static final TypeReference<List<RagBlock>> BLOCKS_TYPE = new TypeReference<>() { };
 
-    private final JdbcTemplate jdbcTemplate;
+    private final RagPostgresStore ragStore;
     private final ObjectMapper objectMapper;
 
+    private JdbcTemplate jdbc() {
+        return ragStore.jdbcTemplate();
+    }
+
     public Optional<String> findContentHash(String sourceType, long sourceId) {
-        List<String> hashes = jdbcTemplate.query(
+        List<String> hashes = jdbc().query(
                 "SELECT content_hash FROM rag_document WHERE source_type = ? AND source_id = ?",
                 (rs, rowNum) -> rs.getString(1), sourceType, sourceId);
         return hashes.stream().findFirst();
     }
 
     public Optional<Long> findIdBySource(String sourceType, long sourceId) {
-        List<Long> ids = jdbcTemplate.query(
+        List<Long> ids = jdbc().query(
                 "SELECT id FROM rag_document WHERE source_type = ? AND source_id = ?",
                 (rs, rowNum) -> rs.getLong(1), sourceType, sourceId);
         return ids.stream().findFirst();
@@ -53,7 +57,7 @@ public class RagDocumentRepository {
                 "visibility, source_format, canonical_url, source_created_at, source_updated_at, " +
                 "content_hash, schema_version, blocks_json, plain_text, block_count, indexed_at" +
                 ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
-        jdbcTemplate.update(sql,
+        jdbc().update(sql,
                 document.getSourceType(), document.getSourceId(), document.getTitle(), document.getSummary(),
                 document.getAuthorId(), document.getAuthorName(), document.getCategory(), writeJson(document.getTags()),
                 document.getVisibility(), document.getSourceFormat(), document.getCanonicalUrl(),
@@ -68,7 +72,7 @@ public class RagDocumentRepository {
                 "source_created_at = ?, source_updated_at = ?, content_hash = ?, schema_version = ?, " +
                 "blocks_json = ?, plain_text = ?, block_count = ?, indexed_at = ? " +
                 "WHERE source_type = ? AND source_id = ?";
-        jdbcTemplate.update(sql,
+        jdbc().update(sql,
                 document.getTitle(), document.getSummary(), document.getAuthorId(), document.getAuthorName(),
                 document.getCategory(), writeJson(document.getTags()), document.getVisibility(),
                 document.getSourceFormat(), document.getCanonicalUrl(),
@@ -82,12 +86,12 @@ public class RagDocumentRepository {
      * 仅增量下架路径使用：直接按源标识删除，返回实际删除行数（0 表示本来就没有）。
      */
     public int deleteBySource(String sourceType, long sourceId) {
-        return jdbcTemplate.update(
+        return jdbc().update(
                 "DELETE FROM rag_document WHERE source_type = ? AND source_id = ?", sourceType, sourceId);
     }
 
     public List<Long> findSourceIds(String sourceType) {
-        return jdbcTemplate.query(
+        return jdbc().query(
                 "SELECT source_id FROM rag_document WHERE source_type = ?",
                 (rs, rowNum) -> rs.getLong(1), sourceType);
     }
@@ -109,7 +113,7 @@ public class RagDocumentRepository {
             for (int i = 0; i < chunk.size(); i++) {
                 args[i + 1] = chunk.get(i);
             }
-            deleted += jdbcTemplate.update(
+            deleted += jdbc().update(
                     "DELETE FROM rag_document WHERE source_type = ? AND source_id IN (" + placeholders + ")", args);
         }
         return deleted;
@@ -127,7 +131,7 @@ public class RagDocumentRepository {
                 rs.getInt("block_count"),
                 rs.getString("content_hash"),
                 utcInstant(rs.getObject("indexed_at", LocalDateTime.class)));
-        return jdbcTemplate.query(
+        return jdbc().query(
                 "SELECT id, source_id, title, category, tags_json, visibility, source_format, " +
                         "block_count, content_hash, indexed_at FROM rag_document " +
                         "ORDER BY indexed_at DESC, id DESC LIMIT ? OFFSET ?",
@@ -135,7 +139,7 @@ public class RagDocumentRepository {
     }
 
     public long count() {
-        Long count = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM rag_document", Long.class);
+        Long count = jdbc().queryForObject("SELECT COUNT(*) FROM rag_document", Long.class);
         return count == null ? 0L : count;
     }
 
@@ -143,7 +147,7 @@ public class RagDocumentRepository {
      * 为分块/向量化提供一个文档的完整内容；只用于离线构建，不直接暴露给普通 API。
      */
     public List<RagDocument> findAllDocuments() {
-        return jdbcTemplate.query(
+        return jdbc().query(
                 "SELECT id, source_type, source_id, title, summary, author_id, author_name, category, " +
                         "tags_json, visibility, source_format, canonical_url, source_created_at, " +
                         "source_updated_at, content_hash, schema_version, blocks_json, plain_text, " +

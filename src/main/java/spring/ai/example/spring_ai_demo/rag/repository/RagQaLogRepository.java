@@ -15,10 +15,14 @@ import java.util.List;
 @RequiredArgsConstructor
 public class RagQaLogRepository {
 
-    private final JdbcTemplate jdbcTemplate;
+    private final RagPostgresStore ragStore;
+
+    private JdbcTemplate jdbc() {
+        return ragStore.jdbcTemplate();
+    }
 
     public void insert(RagQaLog log) {
-        jdbcTemplate.update(
+        jdbc().update(
                 "INSERT INTO rag_qa_log (request_id, user_id, conversation_hash, endpoint, status, " +
                         "latency_ms, first_token_ms, question_chars, answer_chars, retrieved_count, " +
                         "source_ids, top_score, retrieval_degraded, question_cipher, answer_cipher, " +
@@ -30,7 +34,7 @@ public class RagQaLogRepository {
     }
 
     public long count() {
-        Long count = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM rag_qa_log", Long.class);
+        Long count = jdbc().queryForObject("SELECT COUNT(*) FROM rag_qa_log", Long.class);
         return count == null ? 0L : count;
     }
 
@@ -39,7 +43,7 @@ public class RagQaLogRepository {
                 "first_token_ms, question_chars, answer_chars, retrieved_count, source_ids, top_score, " +
                 "retrieval_degraded, question_cipher, answer_cipher, error_cipher, created_at " +
                 "FROM rag_qa_log ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?";
-        return jdbcTemplate.query(sql, (rs, rowNum) -> RagQaLog.builder()
+        return jdbc().query(sql, (rs, rowNum) -> RagQaLog.builder()
                 .id(rs.getLong("id"))
                 .requestId(rs.getString("request_id"))
                 .userId(rs.getObject("user_id", Long.class))

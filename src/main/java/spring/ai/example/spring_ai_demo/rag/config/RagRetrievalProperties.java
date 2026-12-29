@@ -23,6 +23,12 @@ public class RagRetrievalProperties {
     /** 管理员调试检索的 topK 上限。 */
     private int maxTopK = 10;
 
+    /** 向 pgvector 取候选时，按 topK 放大的倍数；候选越多，阈值/每篇限流后越不容易缺结果。 */
+    private int candidateMultiplier = 4;
+
+    /** 向 pgvector 取候选的最小数量，避免 topK 很小时候选池过窄。 */
+    private int minCandidateLimit = 20;
+
     /** 送入模型的检索资料最大字符数，防止长片段把 prompt 撑得过大。 */
     private int maxContextChars = 6000;
 }

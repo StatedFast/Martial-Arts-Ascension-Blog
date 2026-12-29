@@ -19,16 +19,20 @@ import java.util.Optional;
 @RequiredArgsConstructor
 public class RagIngestionRunRepository {
 
-    private final JdbcTemplate jdbcTemplate;
+    private final RagPostgresStore ragStore;
+
+    private JdbcTemplate jdbc() {
+        return ragStore.jdbcTemplate();
+    }
 
     public void insertRunning(String runId, IngestionMode mode, Instant startedAt) {
-        jdbcTemplate.update(
+        jdbc().update(
                 "INSERT INTO rag_ingestion_run (run_id, mode, status, started_at) VALUES (?, ?, 'RUNNING', ?)",
                 runId, mode.name(), RagDocumentRepository.dbTime(startedAt));
     }
 
     public void finish(IngestionReport report) {
-        jdbcTemplate.update(
+        jdbc().update(
                 "UPDATE rag_ingestion_run SET status = ?, finished_at = ?, scanned_count = ?, created_count = ?, " +
                         "updated_count = ?, skipped_count = ?, removed_count = ?, failed_count = ?, " +
                         "error_message = ? WHERE run_id = ?",
@@ -38,18 +42,19 @@ public class RagIngestionRunRepository {
     }
 
     public Optional<LocalDateTime> findCheckpoint(String pipelineKey) {
-        List<LocalDateTime> values = jdbcTemplate.query(
+        List<LocalDateTime> values = jdbc().query(
                 "SELECT last_source_updated_at FROM rag_ingestion_checkpoint WHERE pipeline_key = ?",
                 (rs, rowNum) -> rs.getObject(1, LocalDateTime.class), pipelineKey);
         return values.stream().findFirst();
     }
 
     public void saveCheckpoint(String pipelineKey, LocalDateTime lastSourceUpdatedAt) {
-        jdbcTemplate.update(
+        jdbc().update(
                 "INSERT INTO rag_ingestion_checkpoint (pipeline_key, last_source_updated_at, updated_at) " +
-                        "VALUES (?, ?, ?) AS incoming " +
-                        "ON DUPLICATE KEY UPDATE " +
-                        "last_source_updated_at = incoming.last_source_updated_at, updated_at = incoming.updated_at",
+                        "VALUES (?, ?, ?) " +
+                        "ON CONFLICT (pipeline_key) DO UPDATE SET " +
+                        "last_source_updated_at = EXCLUDED.last_source_updated_at, " +
+                        "updated_at = EXCLUDED.updated_at",
                 pipelineKey, lastSourceUpdatedAt, RagDocumentRepository.dbTime(Instant.now()));
     }
 
@@ -68,7 +73,7 @@ public class RagIngestionRunRepository {
                 .failed(rs.getInt("failed_count"))
                 .errorMessage(rs.getString("error_message"))
                 .build();
-        return jdbcTemplate.query(
+        return jdbc().query(
                 "SELECT run_id, mode, status, started_at, finished_at, scanned_count, created_count, " +
                         "updated_count, skipped_count, removed_count, failed_count, error_message " +
                         "FROM rag_ingestion_run ORDER BY started_at DESC LIMIT ?",
