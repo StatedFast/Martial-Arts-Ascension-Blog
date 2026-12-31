@@ -17,6 +17,7 @@ import spring.ai.example.spring_ai_demo.rag.model.RagDocumentSummary;
 import spring.ai.example.spring_ai_demo.rag.model.RagSearchRequest;
 import spring.ai.example.spring_ai_demo.rag.model.RetrievedChunk;
 import spring.ai.example.spring_ai_demo.rag.repository.RagChunkRepository;
+import spring.ai.example.spring_ai_demo.rag.rerank.RagReranker;
 import spring.ai.example.spring_ai_demo.rag.service.RagIngestionService;
 import spring.ai.example.spring_ai_demo.rag.service.RagQaLogService;
 import spring.ai.example.spring_ai_demo.rag.service.RagRetrievalService;
@@ -42,6 +43,7 @@ public class RagAdminController {
     private final RagRetrievalProperties retrievalProperties;
     private final RagEmbeddingClient embeddingClient;
     private final RagQaLogService qaLogService;
+    private final RagReranker reranker;
 
     /**
      * 同步执行一次采集并返回审计报告；mode 默认 INCREMENTAL。
@@ -159,6 +161,8 @@ public class RagAdminController {
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("query", request.query());
         data.put("count", chunks.size());
+        data.put("retrievalMode", retrievalProperties.getMode());
+        data.put("reranker", reranker.isAvailable() ? reranker.modelId() : "unavailable-rrf-fallback");
         data.put("items", chunks);
         return Result.success(data);
     }

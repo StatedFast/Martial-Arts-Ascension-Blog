@@ -6,6 +6,8 @@
 
 > **存储变更（2026-12-30）**：RAG 存储已升级为 PostgreSQL + pgvector，向量列为 `vector(384)`，检索在数据库端按余弦距离用 HNSW 排序；MySQL 旧 RAG 表不删但不再使用。本文关于 MySQL `vector_json` 和 Java 余弦检索的描述是升级前的实现记录，当前方案见 [PostgreSQL-pgvector-RAG存储实现说明](PostgreSQL-pgvector-RAG存储实现说明.md)。
 
+> **检索升级（2026-12-31）**：`RagRetrievalService` 已从只用向量候选升级为 向量召回 + BM25 召回 → RRF 融合 → 本地 BGE ONNX reranker → Top-K，并保留各阶段分数与名次。本文关于“仅向量检索”的流程是升级前的实现记录，当前方案见 [RAG混合检索与BGE重排实现与验证记录](RAG混合检索与BGE重排实现与验证记录.md)。
+
 ## 0. 先说结论
 
 现在本地链路是：

@@ -43,3 +43,6 @@ startup.log
 pgtools/
 app-console.log
 app-console-error.log
+
+### Local ONNX reranker model weights (large, not committed) ###
+models/

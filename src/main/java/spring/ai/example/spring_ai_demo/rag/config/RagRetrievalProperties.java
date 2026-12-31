@@ -11,6 +11,18 @@ import org.springframework.stereotype.Component;
 @Setter
 public class RagRetrievalProperties {
 
+    /** vector、lexical 或 hybrid。默认双路召回 + RRF。 */
+    private String mode = "hybrid";
+
+    /** RRF 平滑常数，通常 60；越大越弱化头部名次差距。 */
+    private int rrfK = 60;
+
+    /** hybrid 模式中向量通道的 RRF 权重。 */
+    private double vectorWeight = 1.0;
+
+    /** hybrid 模式中 BM25 通道的 RRF 权重。 */
+    private double lexicalWeight = 1.0;
+
     /** 默认送入模型的片段数。 */
     private int topK = 5;
 

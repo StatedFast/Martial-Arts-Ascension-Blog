@@ -152,4 +152,28 @@ public class RagChunkRepository {
                         rs.getDouble("score")),
                 queryLiteral, model, queryVector.length, queryLiteral, limit);
     }
+
+    /**
+     * 读取所有 PUBLIC chunk，供 Java 内存 BM25 召回。只取检索需要的字段，不含 blocks 等大字段。
+     * score 字段对词法召回没有含义，固定为 0。
+     */
+    public List<RagChunkSearchRow> findAllPublicChunks() {
+        String sql = "SELECT c.id AS chunk_id, c.document_id, c.source_type, c.source_id, c.title, " +
+                "c.heading_path, c.chunk_text, d.canonical_url " +
+                "FROM rag_chunk c " +
+                "JOIN rag_document d ON d.id = c.document_id " +
+                "WHERE d.visibility = 'PUBLIC' " +
+                "ORDER BY c.document_id, c.chunk_index";
+        return jdbc().query(sql,
+                (rs, rowNum) -> new RagChunkSearchRow(
+                        rs.getLong("chunk_id"),
+                        rs.getLong("document_id"),
+                        rs.getString("source_type"),
+                        rs.getLong("source_id"),
+                        rs.getString("title"),
+                        rs.getString("heading_path"),
+                        rs.getString("chunk_text"),
+                        rs.getString("canonical_url"),
+                        0.0));
+    }
 }
