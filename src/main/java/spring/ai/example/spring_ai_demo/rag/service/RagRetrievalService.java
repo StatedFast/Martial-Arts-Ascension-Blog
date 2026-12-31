@@ -6,6 +6,7 @@ import org.springframework.stereotype.Service;
 import spring.ai.example.spring_ai_demo.rag.config.RagRerankProperties;
 import spring.ai.example.spring_ai_demo.rag.config.RagRetrievalProperties;
 import spring.ai.example.spring_ai_demo.rag.embedding.RagEmbeddingClient;
+import spring.ai.example.spring_ai_demo.rag.model.RagAccessScope;
 import spring.ai.example.spring_ai_demo.rag.model.RagChunkSearchRow;
 import spring.ai.example.spring_ai_demo.rag.model.RetrievedChunk;
 import spring.ai.example.spring_ai_demo.rag.repository.RagChunkRepository;
@@ -21,6 +22,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * RAG 检索流水线：向量召回 + BM25 召回 -> RRF 融合 -> BGE rerank -> 每篇限流 -> Top-K。
@@ -43,18 +45,39 @@ public class RagRetrievalService {
     private final RagBm25Ranker bm25Ranker;
     private final RagReranker reranker;
     private final RagRerankProperties rerankProperties;
+    private final RagArticleAccessPolicy articleAccessPolicy;
 
     public List<RetrievedChunk> retrieve(String query) {
-        return retrieve(query, properties.getTopK());
+        return retrieve(query, properties.getTopK(), RagAccessScope.anonymous(), null);
     }
 
     /**
      * @param topK 会被夹在 1 与 rag.retrieval.max-top-k 之间
      */
     public List<RetrievedChunk> retrieve(String query, int topK) {
+        return retrieve(query, topK, RagAccessScope.anonymous(), null);
+    }
+
+    public List<RetrievedChunk> retrieve(String query, RagAccessScope scope) {
+        return retrieve(query, properties.getTopK(), scope, null);
+    }
+
+    public List<RetrievedChunk> retrieve(String query, int topK, RagAccessScope scope) {
+        return retrieve(query, topK, scope, null);
+    }
+
+    /**
+     * 在一篇文章内检索相关片段，供 getArticleDetail 工具取代“整篇截断”。
+     */
+    public List<RetrievedChunk> retrieveForArticle(String query, long articleId, RagAccessScope scope) {
+        return retrieve(query, properties.getTopK(), scope, articleId);
+    }
+
+    private List<RetrievedChunk> retrieve(String query, int topK, RagAccessScope scope, Long articleId) {
         if (query == null || query.isBlank()) {
             return List.of();
         }
+        RagAccessScope effectiveScope = scope == null ? RagAccessScope.anonymous() : scope;
         String normalizedQuery = query.strip();
         String mode = retrievalMode();
         int safeTopK = Math.max(1, Math.min(topK, Math.max(1, properties.getMaxTopK())));
@@ -65,20 +88,20 @@ public class RagRetrievalService {
         List<RagBm25Ranker.LexicalHit> lexicalHits = List.of();
         List<RagRrfFusion.FusedCandidate> fused = new ArrayList<>();
         if (MODE_VECTOR.equals(mode)) {
-            vectorHits = vectorCandidates(normalizedQuery, candidateLimit);
+            vectorHits = vectorCandidates(normalizedQuery, candidateLimit, effectiveScope, articleId);
             for (int i = 0; i < vectorHits.size(); i++) {
                 RagRrfFusion.VectorHit hit = vectorHits.get(i);
                 fused.add(new RagRrfFusion.FusedCandidate(hit.row(), hit.score(), null, i + 1, null, null));
             }
         } else if (MODE_LEXICAL.equals(mode)) {
-            lexicalHits = lexicalCandidates(normalizedQuery, candidateLimit);
+            lexicalHits = lexicalCandidates(normalizedQuery, candidateLimit, effectiveScope, articleId);
             for (int i = 0; i < lexicalHits.size(); i++) {
                 RagBm25Ranker.LexicalHit hit = lexicalHits.get(i);
                 fused.add(new RagRrfFusion.FusedCandidate(hit.row(), null, hit.score(), null, i + 1, null));
             }
         } else {
-            vectorHits = vectorCandidates(normalizedQuery, candidateLimit);
-            lexicalHits = lexicalCandidates(normalizedQuery, candidateLimit);
+            vectorHits = vectorCandidates(normalizedQuery, candidateLimit, effectiveScope, articleId);
+            lexicalHits = lexicalCandidates(normalizedQuery, candidateLimit, effectiveScope, articleId);
             fused = new ArrayList<>(RagRrfFusion.fuse(vectorHits, lexicalHits,
                     Math.max(1, properties.getRrfK()),
                     properties.getVectorWeight(), properties.getLexicalWeight()));
@@ -112,6 +135,11 @@ public class RagRetrievalService {
             if (used >= perDocument) {
                 continue;
             }
+            // reranker 的分数是证据与问题的相关性置信度，低于阈值时宁可让模型回答“无法确定”，
+            // 也不把明显无关的片段送进上下文。未启用/失败回退 RRF 时没有 rerankScore，不套用此阈值。
+            if (item.rerankScore() != null && item.rerankScore() < properties.getMinScore()) {
+                continue;
+            }
             perDocumentCount.put(documentId, used + 1);
             results.add(toRetrieved(mode, item));
             if (results.size() >= safeTopK) {
@@ -131,13 +159,14 @@ public class RagRetrievalService {
         return mode;
     }
 
-    private List<RagRrfFusion.VectorHit> vectorCandidates(String query, int candidateLimit) {
+    private List<RagRrfFusion.VectorHit> vectorCandidates(String query, int candidateLimit,
+                                                           RagAccessScope scope, Long articleId) {
         List<float[]> queryVectors = embeddingClient.embed(List.of(query));
         if (queryVectors == null || queryVectors.isEmpty() || queryVectors.get(0) == null) {
             return List.of();
         }
-        List<RagChunkSearchRow> rows = chunkRepository.searchSimilar(
-                embeddingClient.modelId(), queryVectors.get(0), candidateLimit);
+        List<RagChunkSearchRow> rows = visibleOnly(chunkRepository.searchSimilar(
+                embeddingClient.modelId(), queryVectors.get(0), candidateLimit, scope, articleId), scope);
         List<RagRrfFusion.VectorHit> hits = new ArrayList<>(rows.size());
         for (RagChunkSearchRow row : rows) {
             double score = row.score();
@@ -150,8 +179,28 @@ public class RagRetrievalService {
         return hits;
     }
 
-    private List<RagBm25Ranker.LexicalHit> lexicalCandidates(String query, int candidateLimit) {
-        return bm25Ranker.rank(query, chunkRepository.findAllPublicChunks(), candidateLimit);
+    private List<RagBm25Ranker.LexicalHit> lexicalCandidates(String query, int candidateLimit,
+                                                              RagAccessScope scope, Long articleId) {
+        return bm25Ranker.rank(query,
+                visibleOnly(chunkRepository.findAccessibleChunks(scope, articleId), scope), candidateLimit);
+    }
+
+    /**
+     * 以 MySQL 当前文章状态做二次权限/可见性校验。
+     * postgres 的 visibility 只是快照：文章下架后、增量采集删除旧 chunk 前，旧向量仍可能被召回。
+     */
+    private List<RagChunkSearchRow> visibleOnly(List<RagChunkSearchRow> rows, RagAccessScope scope) {
+        if (rows == null || rows.isEmpty()) {
+            return List.of();
+        }
+        Set<Long> articleIds = rows.stream()
+                .filter(row -> "BLOG_ARTICLE".equals(row.sourceType()))
+                .map(RagChunkSearchRow::sourceId)
+                .collect(Collectors.toSet());
+        Set<Long> visibleIds = articleAccessPolicy.visibleArticleIds(articleIds, scope);
+        return rows.stream()
+                .filter(row -> !"BLOG_ARTICLE".equals(row.sourceType()) || visibleIds.contains(row.sourceId()))
+                .toList();
     }
 
     private double fallbackScore(String mode, RagRrfFusion.FusedCandidate candidate) {

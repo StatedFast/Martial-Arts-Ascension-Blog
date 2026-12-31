@@ -13,6 +13,7 @@ import spring.ai.example.spring_ai_demo.rag.config.RagRetrievalProperties;
 import spring.ai.example.spring_ai_demo.rag.embedding.RagEmbeddingClient;
 import spring.ai.example.spring_ai_demo.rag.model.IngestionMode;
 import spring.ai.example.spring_ai_demo.rag.model.IngestionReport;
+import spring.ai.example.spring_ai_demo.rag.model.RagAccessScope;
 import spring.ai.example.spring_ai_demo.rag.model.RagDocumentSummary;
 import spring.ai.example.spring_ai_demo.rag.model.RagSearchRequest;
 import spring.ai.example.spring_ai_demo.rag.model.RetrievedChunk;
@@ -149,6 +150,7 @@ public class RagAdminController {
      */
     @PostMapping("/search")
     public Result<?> search(@RequestAttribute("role") String role,
+                            @RequestAttribute("userId") Long userId,
                             @RequestBody RagSearchRequest request) {
         if (!isAdmin(role)) {
             return Result.forbidden("仅管理员可调试检索");
@@ -157,7 +159,9 @@ public class RagAdminController {
             return Result.error(400, "query 不能为空");
         }
         int topK = request.topK() == null ? retrievalProperties.getTopK() : request.topK();
-        List<RetrievedChunk> chunks = retrievalService.retrieve(request.query(), topK);
+        // 管理员调试检索使用管理员访问范围，才能看到仅作者/管理员可见的片段。
+        List<RetrievedChunk> chunks = retrievalService.retrieve(request.query(), topK,
+                RagAccessScope.of(userId, role));
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("query", request.query());
         data.put("count", chunks.size());

@@ -4,12 +4,14 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 import spring.ai.example.spring_ai_demo.rag.embedding.RagVectors;
+import spring.ai.example.spring_ai_demo.rag.model.RagAccessScope;
 import spring.ai.example.spring_ai_demo.rag.model.RagChunk;
 import spring.ai.example.spring_ai_demo.rag.model.RagChunkSearchRow;
 
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -127,19 +129,41 @@ public class RagChunkRepository {
      * 相似度统一用 1 - cosine_distance；候选池会大于最终 topK，留给 Java 再做阈值、每篇限流。
      */
     public List<RagChunkSearchRow> searchSimilar(String model, float[] queryVector, int limit) {
+        return searchSimilar(model, queryVector, limit, RagAccessScope.anonymous(), null);
+    }
+
+    /**
+     * 按访问范围与可选文章 ID 过滤的向量检索。
+     *
+     * <p>PUBLIC 仍走正常 HNSW 候选排序；管理员放开 visibility；登录用户还能看到
+     * author_id 等于自己的非公开 chunk。文章当前状态（下架/删除）由调用方回查 MySQL
+     * 再过滤，因为 PostgreSQL 的 visibility 是采集时快照。</p>
+     */
+    public List<RagChunkSearchRow> searchSimilar(String model, float[] queryVector, int limit,
+                                                 RagAccessScope scope, Long articleId) {
         if (queryVector == null || queryVector.length == 0 || limit <= 0) {
             return List.of();
         }
-        String sql = "SELECT c.id AS chunk_id, c.document_id, c.source_type, c.source_id, c.title, " +
+        RagAccessScope effectiveScope = scope == null ? RagAccessScope.anonymous() : scope;
+        StringBuilder sql = new StringBuilder(
+                "SELECT c.id AS chunk_id, c.document_id, c.source_type, c.source_id, c.title, " +
                         "c.heading_path, c.chunk_text, d.canonical_url, " +
                         "1 - (e.embedding <=> CAST(? AS vector)) AS score " +
                         "FROM rag_chunk c " +
                         "JOIN rag_document d ON d.id = c.document_id " +
                         "JOIN rag_chunk_embedding e ON e.chunk_id = c.id " +
-                        "WHERE d.visibility = 'PUBLIC' AND e.model = ? AND e.dimension = ? " +
-                        "ORDER BY e.embedding <=> CAST(? AS vector) LIMIT ?";
+                        "WHERE e.model = ? AND e.dimension = ?");
+        List<Object> args = new ArrayList<>();
+        args.add(RagVectors.toJson(queryVector));
+        args.add(model);
+        args.add(queryVector.length);
+        appendAccessFilter(sql, args, effectiveScope);
+        appendArticleFilter(sql, args, articleId);
+        sql.append(" ORDER BY e.embedding <=> CAST(? AS vector) LIMIT ?");
         String queryLiteral = RagVectors.toJson(queryVector);
-        return jdbc().query(sql,
+        args.add(queryLiteral);
+        args.add(limit);
+        return jdbc().query(sql.toString(),
                 (rs, rowNum) -> new RagChunkSearchRow(
                         rs.getLong("chunk_id"),
                         rs.getLong("document_id"),
@@ -150,7 +174,7 @@ public class RagChunkRepository {
                         rs.getString("chunk_text"),
                         rs.getString("canonical_url"),
                         rs.getDouble("score")),
-                queryLiteral, model, queryVector.length, queryLiteral, limit);
+                args.toArray());
     }
 
     /**
@@ -158,13 +182,24 @@ public class RagChunkRepository {
      * score 字段对词法召回没有含义，固定为 0。
      */
     public List<RagChunkSearchRow> findAllPublicChunks() {
-        String sql = "SELECT c.id AS chunk_id, c.document_id, c.source_type, c.source_id, c.title, " +
+        return findAccessibleChunks(RagAccessScope.anonymous(), null);
+    }
+
+    /**
+     * 读取访问范围内的 chunk，供 Java 内存 BM25 召回。
+     */
+    public List<RagChunkSearchRow> findAccessibleChunks(RagAccessScope scope, Long articleId) {
+        RagAccessScope effectiveScope = scope == null ? RagAccessScope.anonymous() : scope;
+        StringBuilder sql = new StringBuilder(
+                "SELECT c.id AS chunk_id, c.document_id, c.source_type, c.source_id, c.title, " +
                 "c.heading_path, c.chunk_text, d.canonical_url " +
                 "FROM rag_chunk c " +
-                "JOIN rag_document d ON d.id = c.document_id " +
-                "WHERE d.visibility = 'PUBLIC' " +
-                "ORDER BY c.document_id, c.chunk_index";
-        return jdbc().query(sql,
+                "JOIN rag_document d ON d.id = c.document_id WHERE 1 = 1");
+        List<Object> args = new ArrayList<>();
+        appendAccessFilter(sql, args, effectiveScope);
+        appendArticleFilter(sql, args, articleId);
+        sql.append(" ORDER BY c.document_id, c.chunk_index");
+        return jdbc().query(sql.toString(),
                 (rs, rowNum) -> new RagChunkSearchRow(
                         rs.getLong("chunk_id"),
                         rs.getLong("document_id"),
@@ -174,6 +209,27 @@ public class RagChunkRepository {
                         rs.getString("heading_path"),
                         rs.getString("chunk_text"),
                         rs.getString("canonical_url"),
-                        0.0));
+                        0.0),
+                args.toArray());
+    }
+
+    private void appendAccessFilter(StringBuilder sql, List<Object> args, RagAccessScope scope) {
+        if (scope.isAdmin()) {
+            // 管理员不按 visibility/author_id 预过滤；文章已删除、下架等状态仍由 MySQL 当前状态二次校验。
+            return;
+        }
+        sql.append(" AND (d.visibility = 'PUBLIC'");
+        if (scope.userId() != null) {
+            sql.append(" OR d.author_id = ?");
+            args.add(scope.userId());
+        }
+        sql.append(")");
+    }
+
+    private void appendArticleFilter(StringBuilder sql, List<Object> args, Long articleId) {
+        if (articleId != null) {
+            sql.append(" AND d.source_type = 'BLOG_ARTICLE' AND d.source_id = ?");
+            args.add(articleId);
+        }
     }
 }

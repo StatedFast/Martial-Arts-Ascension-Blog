@@ -6,6 +6,12 @@ import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;
 import org.springframework.stereotype.Component;
 import spring.ai.example.spring_ai_demo.entity.Article;
+import spring.ai.example.spring_ai_demo.rag.model.RagAccessScope;
+import spring.ai.example.spring_ai_demo.rag.model.RetrievedChunk;
+import spring.ai.example.spring_ai_demo.rag.service.RagArticleAccessPolicy;
+import spring.ai.example.spring_ai_demo.rag.service.RagEvidenceCollector;
+import spring.ai.example.spring_ai_demo.rag.service.RagEvidenceRegistry;
+import spring.ai.example.spring_ai_demo.rag.service.RagRetrievalService;
 import spring.ai.example.spring_ai_demo.service.ArticleService;
 
 import java.util.List;
@@ -27,13 +33,19 @@ import java.util.stream.Collectors;
 @Component
 public class BlogTools {
 
-    /** 文章正文返回给模型的最大长度，超出截断，控制 token 成本 */
-    private static final int MAX_CONTENT_LENGTH = 1500;
-
     private final ArticleService articleService;
+    private final RagRetrievalService retrievalService;
+    private final RagArticleAccessPolicy articleAccessPolicy;
+    private final RagEvidenceRegistry evidenceRegistry;
 
-    public BlogTools(ArticleService articleService) {
+    public BlogTools(ArticleService articleService,
+                     RagRetrievalService retrievalService,
+                     RagArticleAccessPolicy articleAccessPolicy,
+                     RagEvidenceRegistry evidenceRegistry) {
         this.articleService = articleService;
+        this.retrievalService = retrievalService;
+        this.articleAccessPolicy = articleAccessPolicy;
+        this.evidenceRegistry = evidenceRegistry;
     }
 
     /** 按关键词/分类搜索文章（用户想找文章时调用） */
@@ -64,23 +76,62 @@ public class BlogTools {
                 .collect(Collectors.joining("\n"));
     }
 
-    /** 文章详情（需要总结或分析文章内容时调用） */
-    @Tool(description = "根据文章ID获取完整标题和正文内容，用于总结、分析或评价文章。用户要求总结某篇文章时使用。")
+    /**
+     * 文章详情（先检索、再取上下文）。
+     *
+     * <p>不再截断整篇正文：先校验当前用户对文章是否有可见权限，再用当前用户问题
+     * 在这篇文章的 RAG chunk 里检索，只把最相关的片段交给模型。返回的 [n] 是
+     * 本轮请求的全局证据编号，通过 RagEvidenceRegistry 与最终 sources 对齐。</p>
+     */
+    @Tool(description = "根据文章ID和当前用户问题，在权限校验后从该文章的知识库分块中检索最相关的原文片段（不是整篇正文截断）。用于总结、分析或定位文章内容；返回值中的 [n] 是本轮证据编号，引用时必须照常标注。")
     public String getArticleDetail(
-            @ToolParam(description = "文章ID，例如 1") Long articleId) {
+            @ToolParam(description = "文章ID，例如 1") Long articleId,
+            ToolContext toolContext) {
+        Map<String, Object> context = toolContext == null || toolContext.getContext() == null
+                ? Map.of() : toolContext.getContext();
+        Long userId = asLong(context.get("userId"));
+        String role = context.get("role") == null ? null : context.get("role").toString();
+        RagAccessScope scope = RagAccessScope.of(userId, role);
         Article article = articleService.getById(articleId);
-        if (article == null) {
-            return "文章不存在，ID：" + articleId;
+        if (!articleAccessPolicy.canView(article, scope)) {
+            return "无法确定：文章不存在，或当前账号无权查看该文章。";
         }
-        String content = article.getContent() == null ? "" : article.getContent();
-        if (content.length() > MAX_CONTENT_LENGTH) {
-            content = content.substring(0, MAX_CONTENT_LENGTH) + "……（内容过长已截断）";
+
+        String question = asText(context.get("question"));
+        if (question == null || question.isBlank()) {
+            question = article.getTitle();
         }
-        return "标题：" + article.getTitle()
-                + "\n分类：" + article.getCategory()
-                + "\n标签：" + article.getTags()
-                + "\n浏览量：" + article.getViewCount()
-                + "\n正文：\n" + content;
+        RagEvidenceCollector collector = evidenceRegistry.get(asText(context.get("ragEvidenceKey")));
+        if (collector == null) {
+            // 直接本地调用（没有 ChatClient 请求上下文）时仍使用同样的全局编号格式。
+            collector = new RagEvidenceCollector(List.of());
+        }
+        List<RetrievedChunk> chunks;
+        try {
+            chunks = retrievalService.retrieveForArticle(question, articleId, scope);
+        } catch (RuntimeException e) {
+            return "无法确定：文章检索服务暂不可用，无法读取相关原文片段。";
+        }
+        if (chunks == null || chunks.isEmpty()) {
+            return "无法确定：知识库中暂无这篇文章的可检索片段（可能尚未被采集，或当前账号无可见片段）。";
+        }
+
+        List<RagEvidenceCollector.NumberedEvidence> evidence = collector.register(chunks);
+        StringBuilder result = new StringBuilder("标题：").append(article.getTitle())
+                .append("\n分类：").append(article.getCategory())
+                .append("\n标签：").append(article.getTags())
+                .append("\n浏览量：").append(article.getViewCount())
+                .append("\n");
+        result.append("以下是这篇文章中与当前问题最相关的原文片段；方括号里的编号是本轮全局证据编号，回答引用这些片段时必须使用对应编号：\n");
+        for (RagEvidenceCollector.NumberedEvidence item : evidence) {
+            RetrievedChunk chunk = item.chunk();
+            result.append('[').append(item.index()).append("] 《").append(chunk.title()).append("》");
+            if (chunk.headingPath() != null && !chunk.headingPath().isBlank()) {
+                result.append(" / ").append(chunk.headingPath());
+            }
+            result.append('\n').append(chunk.text()).append("\n\n");
+        }
+        return result.toString().stripTrailing();
     }
 
     /** 当前登录用户的文章统计（通过 ToolContext 获取身份，安全隔离） */
@@ -105,5 +156,23 @@ public class BlogTools {
                 + " | 分类:" + a.getCategory()
                 + " | 浏览:" + a.getViewCount() + " | 点赞:" + a.getLikeCount()
                 + " | 摘要:" + a.getSummary();
+    }
+
+    private Long asLong(Object raw) {
+        if (raw == null) {
+            return null;
+        }
+        if (raw instanceof Number number) {
+            return number.longValue();
+        }
+        try {
+            return Long.valueOf(raw.toString());
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    private String asText(Object raw) {
+        return raw == null ? null : raw.toString();
     }
 }

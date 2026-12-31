@@ -8,6 +8,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import spring.ai.example.spring_ai_demo.rag.config.RagRerankProperties;
 import spring.ai.example.spring_ai_demo.rag.config.RagRetrievalProperties;
 import spring.ai.example.spring_ai_demo.rag.embedding.RagEmbeddingClient;
+import spring.ai.example.spring_ai_demo.rag.model.RagAccessScope;
 import spring.ai.example.spring_ai_demo.rag.model.RagChunkSearchRow;
 import spring.ai.example.spring_ai_demo.rag.model.RetrievedChunk;
 import spring.ai.example.spring_ai_demo.rag.repository.RagChunkRepository;
@@ -15,13 +16,18 @@ import spring.ai.example.spring_ai_demo.rag.rerank.RagReranker;
 import spring.ai.example.spring_ai_demo.rag.retrieval.RagBm25Ranker;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.within;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -42,6 +48,8 @@ class RagRetrievalServiceTest {
     private RagBm25Ranker bm25Ranker;
     @Mock
     private RagReranker reranker;
+    @Mock
+    private RagArticleAccessPolicy articleAccessPolicy;
 
     private RagRetrievalProperties properties;
     private RagRetrievalService service;
@@ -55,15 +63,17 @@ class RagRetrievalServiceTest {
         properties.setMaxTopK(10);
         properties.setMode("vector");
         lenient().when(reranker.isAvailable()).thenReturn(false);
+        lenient().when(articleAccessPolicy.visibleArticleIds(anyCollection(), any(RagAccessScope.class)))
+                .thenAnswer(invocation -> Set.copyOf((Collection<Long>) invocation.getArgument(0)));
         service = new RagRetrievalService(chunkRepository, embeddingClient, properties,
-                bm25Ranker, reranker, new RagRerankProperties());
+                bm25Ranker, reranker, new RagRerankProperties(), articleAccessPolicy);
     }
 
     @Test
     void shouldSortByCosineApplyThresholdAndLimitPerDocumentAndTopK() {
         when(embeddingClient.modelId()).thenReturn(MODEL);
         when(embeddingClient.embed(anyList())).thenReturn(List.of(new float[]{1f, 0f}));
-        when(chunkRepository.searchSimilar(eq(MODEL), any(float[].class), eq(20))).thenReturn(List.of(
+        when(chunkRepository.searchSimilar(eq(MODEL), any(float[].class), eq(20), any(RagAccessScope.class), isNull())).thenReturn(List.of(
                 row(1, 10, 100, "A", "第一章", "alpha", null, 1.0),
                 row(2, 10, 100, "A", "第一章", "alpha-dup", null, 0.8),
                 row(3, 20, 101, "B", "第二章", "beta", "/article/101", 0.7),
@@ -91,7 +101,7 @@ class RagRetrievalServiceTest {
         properties.setMaxPerDocument(5);
         when(embeddingClient.modelId()).thenReturn(MODEL);
         when(embeddingClient.embed(anyList())).thenReturn(List.of(new float[]{1f, 0f}));
-        when(chunkRepository.searchSimilar(eq(MODEL), any(float[].class), eq(20))).thenReturn(List.of(
+        when(chunkRepository.searchSimilar(eq(MODEL), any(float[].class), eq(20), any(RagAccessScope.class), isNull())).thenReturn(List.of(
                 row(1, 10, 100, "A", "", "长".repeat(250), null, 1.0),
                 row(2, 20, 100, "A", "", "beta", null, 0.9),
                 row(3, 30, 100, "A", "", "gamma", null, 0.8)
@@ -114,7 +124,7 @@ class RagRetrievalServiceTest {
         properties.setMinScore(0.99);
         when(embeddingClient.modelId()).thenReturn(MODEL);
         when(embeddingClient.embed(anyList())).thenReturn(List.of(new float[]{1f, 0f}));
-        when(chunkRepository.searchSimilar(eq(MODEL), any(float[].class), eq(20))).thenReturn(List.of(
+        when(chunkRepository.searchSimilar(eq(MODEL), any(float[].class), eq(20), any(RagAccessScope.class), isNull())).thenReturn(List.of(
                 row(1, 10, 100, "A", "", "alpha", null, 0.5)
         ));
 
@@ -130,8 +140,8 @@ class RagRetrievalServiceTest {
         RagChunkSearchRow three = row(3, 30, 102, "C", "第三章", "gamma", null, 0.0);
         when(embeddingClient.modelId()).thenReturn(MODEL);
         when(embeddingClient.embed(anyList())).thenReturn(List.of(new float[]{1f, 0f}));
-        when(chunkRepository.searchSimilar(eq(MODEL), any(float[].class), eq(20))).thenReturn(List.of(one, two));
-        when(chunkRepository.findAllPublicChunks()).thenReturn(List.of(one, two, three));
+        when(chunkRepository.searchSimilar(eq(MODEL), any(float[].class), eq(20), any(RagAccessScope.class), isNull())).thenReturn(List.of(one, two));
+        when(chunkRepository.findAccessibleChunks(any(RagAccessScope.class), isNull())).thenReturn(List.of(one, two, three));
         when(bm25Ranker.rank(eq(QUERY), anyList(), eq(20))).thenReturn(List.of(
                 new RagBm25Ranker.LexicalHit(two, 5.0),
                 new RagBm25Ranker.LexicalHit(three, 4.0)
@@ -161,6 +171,30 @@ class RagRetrievalServiceTest {
     }
 
     @Test
+    void hybridShouldDropRerankResultsBelowEvidenceThreshold() {
+        properties.setMode("hybrid");
+        properties.setMinScore(0.1);
+        RagChunkSearchRow relevant = row(1, 10, 100, "A", "第一章", "alpha", null, 0.9);
+        RagChunkSearchRow irrelevant = row(2, 20, 101, "B", "第二章", "beta", null, 0.8);
+        when(embeddingClient.modelId()).thenReturn(MODEL);
+        when(embeddingClient.embed(anyList())).thenReturn(List.of(new float[]{1f, 0f}));
+        when(chunkRepository.searchSimilar(eq(MODEL), any(float[].class), eq(20),
+                any(RagAccessScope.class), isNull())).thenReturn(List.of(relevant, irrelevant));
+        when(chunkRepository.findAccessibleChunks(any(RagAccessScope.class), isNull()))
+                .thenReturn(List.of(relevant, irrelevant));
+        when(bm25Ranker.rank(eq(QUERY), anyList(), eq(20))).thenReturn(List.of());
+        when(reranker.isAvailable()).thenReturn(true);
+        when(reranker.rerank(eq(QUERY), anyList())).thenReturn(List.of(
+                new RagReranker.RerankHit(1, 0.9),
+                new RagReranker.RerankHit(2, 0.09)
+        ));
+
+        List<RetrievedChunk> results = service.retrieve(QUERY);
+
+        assertThat(results).extracting(RetrievedChunk::chunkId).containsExactly(1L);
+    }
+
+    @Test
     void hybridShouldFallbackToRrfWhenRerankerFails() {
         properties.setMode("hybrid");
         properties.setMaxPerDocument(3);
@@ -169,8 +203,8 @@ class RagRetrievalServiceTest {
         RagChunkSearchRow three = row(3, 30, 102, "C", "第三章", "gamma", null, 0.0);
         when(embeddingClient.modelId()).thenReturn(MODEL);
         when(embeddingClient.embed(anyList())).thenReturn(List.of(new float[]{1f, 0f}));
-        when(chunkRepository.searchSimilar(eq(MODEL), any(float[].class), eq(20))).thenReturn(List.of(one, two));
-        when(chunkRepository.findAllPublicChunks()).thenReturn(List.of(one, two, three));
+        when(chunkRepository.searchSimilar(eq(MODEL), any(float[].class), eq(20), any(RagAccessScope.class), isNull())).thenReturn(List.of(one, two));
+        when(chunkRepository.findAccessibleChunks(any(RagAccessScope.class), isNull())).thenReturn(List.of(one, two, three));
         when(bm25Ranker.rank(eq(QUERY), anyList(), eq(20))).thenReturn(List.of(
                 new RagBm25Ranker.LexicalHit(two, 5.0),
                 new RagBm25Ranker.LexicalHit(three, 4.0)
@@ -192,7 +226,7 @@ class RagRetrievalServiceTest {
         properties.setMaxPerDocument(1);
         RagChunkSearchRow one = row(1, 10, 100, "A", "", "韩立突破", null, 0.0);
         RagChunkSearchRow two = row(2, 20, 101, "B", "", "韩立筑基", null, 0.0);
-        when(chunkRepository.findAllPublicChunks()).thenReturn(List.of(one, two));
+        when(chunkRepository.findAccessibleChunks(any(RagAccessScope.class), isNull())).thenReturn(List.of(one, two));
         when(bm25Ranker.rank(eq("韩立突破"), anyList(), eq(20))).thenReturn(List.of(
                 new RagBm25Ranker.LexicalHit(one, 2.5),
                 new RagBm25Ranker.LexicalHit(two, 1.0)

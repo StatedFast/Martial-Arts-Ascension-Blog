@@ -60,12 +60,20 @@ public class BlogMcpTools {
     @McpTool(
             name = "getArticleDetail",
             title = "文章详情",
-            description = "根据文章ID获取完整标题和正文内容，用于总结、分析或评价文章。用户要求总结某篇文章时使用。",
+            description = "根据文章ID和当前用户问题，在权限校验后从这篇文章的知识库分块中检索最相关的原文片段（不是整篇正文截断）。用于总结、分析或定位文章内容；返回值里的 [n] 是本轮证据编号，引用时必须标注。",
             annotations = @McpTool.McpAnnotations(readOnlyHint = true, destructiveHint = false,
                     idempotentHint = true, openWorldHint = false))
     public String getArticleDetail(
-            @McpToolParam(description = "文章ID，例如 1") Long articleId) {
-        return blogTools.getArticleDetail(articleId);
+            @McpToolParam(description = "文章ID，例如 1") Long articleId,
+            McpMeta meta) {
+        Map<String, Object> context = new java.util.LinkedHashMap<>();
+        for (String key : java.util.List.of("userId", "role", "question", "ragEvidenceKey")) {
+            Object value = meta == null ? null : meta.get(key);
+            if (value != null) {
+                context.put(key, value);
+            }
+        }
+        return blogTools.getArticleDetail(articleId, new ToolContext(context));
     }
 
     @McpTool(

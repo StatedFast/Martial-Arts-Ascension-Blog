@@ -38,8 +38,9 @@ public class AiController {
     @RateLimit(limit = 10, window = 60, message = "AI 请求过于频繁，请稍后再试")
     @PostMapping("/chat")
     public Result<?> chat(@RequestAttribute("userId") Long userId,
+                          @RequestAttribute(value = "role", required = false) String role,
                           @Valid @RequestBody AiChatDTO dto) {
-        RagChatResult result = ragChatService.chat(userId, dto);
+        RagChatResult result = ragChatService.chat(userId, role, dto);
         return Result.success(result);
     }
 
@@ -49,7 +50,8 @@ public class AiController {
     @RateLimit(limit = 10, window = 60, message = "AI 请求过于频繁，请稍后再试")
     @PostMapping(value = "/chat/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public Flux<String> chatStream(@RequestAttribute("userId") Long userId,
+                                   @RequestAttribute(value = "role", required = false) String role,
                                    @Valid @RequestBody AiChatDTO dto) {
-        return ragChatService.chatStream(userId, dto);
+        return ragChatService.chatStream(userId, role, dto);
     }
 }

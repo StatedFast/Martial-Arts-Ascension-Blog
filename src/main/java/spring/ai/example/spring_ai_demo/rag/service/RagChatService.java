@@ -10,15 +10,18 @@ import reactor.core.publisher.Flux;
 import spring.ai.example.spring_ai_demo.dto.AiChatDTO;
 import spring.ai.example.spring_ai_demo.prompt.AiPrompts;
 import spring.ai.example.spring_ai_demo.rag.config.RagQaLogProperties;
+import spring.ai.example.spring_ai_demo.rag.model.RagAccessScope;
 import spring.ai.example.spring_ai_demo.rag.model.RagChatResult;
 import spring.ai.example.spring_ai_demo.rag.model.RagQaLogEvent;
 import spring.ai.example.spring_ai_demo.rag.model.RagSource;
 import spring.ai.example.spring_ai_demo.rag.model.RetrievedChunk;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 
 /**
@@ -37,27 +40,39 @@ public class RagChatService {
     private final RagContextBuilder contextBuilder;
     private final RagQaLogService qaLogService;
     private final RagQaLogProperties qaLogProperties;
+    private final RagEvidenceRegistry evidenceRegistry;
 
     public RagChatResult chat(Long userId, AiChatDTO dto) {
+        return chat(userId, null, dto);
+    }
+
+    public RagChatResult chat(Long userId, String role, AiChatDTO dto) {
         long startNanos = System.nanoTime();
         String requestId = MDC.get("requestId");
         String question = dto.getMessage();
         String conversationId = resolveConversationId(userId, dto.getConversationId());
-        RetrievalOutcome retrieval = safeRetrieve(question);
+        RagAccessScope scope = RagAccessScope.of(userId, role);
+        RetrievalOutcome retrieval = safeRetrieve(question, scope);
+        String evidenceKey = null;
         try {
             RagContextBuilder.RagContext context = contextBuilder.build(retrieval.chunks());
-            String reply = chatClient.prompt()
+            evidenceKey = evidenceRegistry.open(context.chunks());
+            RagEvidenceCollector collector = evidenceRegistry.get(evidenceKey);
+            String rawReply = chatClient.prompt()
                     .system(AiPrompts.ragSystemPrompt(context.text(), context.chunks()))
                     .user(question)
-                    .toolContext(Map.of("userId", userId))
+                    .toolContext(toolContext(userId, role, question, evidenceKey))
                     .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, conversationId))
                     .call()
                     .content();
-            RagChatResult result = new RagChatResult(reply, conversationId, toSources(context.chunks()));
+            List<RetrievedChunk> evidence = collector == null ? context.chunks() : collector.chunks();
+            String reply = RagCitationGuard.enforce(rawReply, evidence.size());
+            RetrievalOutcome finalOutcome = new RetrievalOutcome(evidence, retrieval.degraded());
+            RagChatResult result = new RagChatResult(reply, conversationId, toSources(evidence));
             recordQaLog(requestId, userId, conversationId, RagQaLogService.ENDPOINT_CHAT,
                     RagQaLogService.STATUS_SUCCESS, question, reply,
                     reply == null ? 0 : reply.length(), null, null,
-                    retrieval, startNanos);
+                    finalOutcome, startNanos);
             return result;
         } catch (RuntimeException e) {
             // 记录失败不能改变原本要返回给用户的异常：先记日志（内部也会兜底），再原样抛出。
@@ -65,6 +80,8 @@ public class RagChatService {
                     RagQaLogService.STATUS_FAILED, question, null, 0, null, e.getMessage(),
                     retrieval, startNanos);
             throw e;
+        } finally {
+            evidenceRegistry.close(evidenceKey);
         }
     }
 
@@ -72,23 +89,31 @@ public class RagChatService {
      * 保持原有 SSE 文本流协议；回答里的 [n] 与同步接口使用相同的检索编号规则。
      */
     public Flux<String> chatStream(Long userId, AiChatDTO dto) {
+        return chatStream(userId, null, dto);
+    }
+
+    public Flux<String> chatStream(Long userId, String role, AiChatDTO dto) {
         long startNanos = System.nanoTime();
         String requestId = MDC.get("requestId");
         String question = dto.getMessage();
         String conversationId = resolveConversationId(userId, dto.getConversationId());
-        RetrievalOutcome retrieval = safeRetrieve(question);
+        RagAccessScope scope = RagAccessScope.of(userId, role);
+        RetrievalOutcome retrieval = safeRetrieve(question, scope);
         RagContextBuilder.RagContext context;
         Flux<String> content;
+        String evidenceKey = null;
         try {
             context = contextBuilder.build(retrieval.chunks());
+            evidenceKey = evidenceRegistry.open(context.chunks());
             content = chatClient.prompt()
                     .system(AiPrompts.ragSystemPrompt(context.text(), context.chunks()))
                     .user(question)
-                    .toolContext(Map.of("userId", userId))
+                    .toolContext(toolContext(userId, role, question, evidenceKey))
                     .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, conversationId))
                     .stream()
                     .content();
         } catch (RuntimeException e) {
+            evidenceRegistry.close(evidenceKey);
             recordQaLog(requestId, userId, conversationId, RagQaLogService.ENDPOINT_STREAM,
                     RagQaLogService.STATUS_FAILED, question, null, 0, null, e.getMessage(),
                     retrieval, startNanos);
@@ -98,12 +123,25 @@ public class RagChatService {
         // 回答可能很长，但日志只需要一段预览。这里最多保留预览上限 + 1 个字符，
         // 服务层截断时会用最后一个位置追加省略号；完整回答不会为了日志常驻内存。
         StreamLogState state = new StreamLogState(Math.max(1, qaLogProperties.getMaxAnswerPreviewChars()) + 1);
+        RagEvidenceCollector collector = evidenceRegistry.get(evidenceKey);
+        AtomicReference<String> finalAnswer = new AtomicReference<>();
+        final String openedEvidenceKey = evidenceKey;
         return content
                 .doOnNext(state::onToken)
+                // 强制引用必须看完整回答，故 SSE 先聚合、校验后再一次性输出；
+                // 代价是放弃逐 token 显示，换来“不合规回答不会先展示给用户”。
+                .collectList()
+                .defaultIfEmpty(List.of())
+                .map(parts -> RagCitationGuard.enforce(String.join("", parts),
+                        collector == null ? 0 : collector.chunks().size()))
+                .doOnNext(finalAnswer::set)
+                .flatMapMany(Flux::just)
                 .doOnComplete(() -> recordQaLog(requestId, userId, conversationId,
                         RagQaLogService.ENDPOINT_STREAM, RagQaLogService.STATUS_SUCCESS,
-                        question, state.preview(), state.answerChars(), state.firstTokenMs(startNanos),
-                        null, retrieval, startNanos))
+                        question, finalAnswer.get(), finalAnswer.get() == null ? 0 : finalAnswer.get().length(),
+                        state.firstTokenMs(startNanos), null,
+                        new RetrievalOutcome(collector == null ? retrieval.chunks() : collector.chunks(),
+                                retrieval.degraded()), startNanos))
                 .doOnError(e -> recordQaLog(requestId, userId, conversationId,
                         RagQaLogService.ENDPOINT_STREAM, RagQaLogService.STATUS_FAILED,
                         question, state.preview(), state.answerChars(), state.firstTokenMs(startNanos),
@@ -111,17 +149,31 @@ public class RagChatService {
                 .doOnCancel(() -> recordQaLog(requestId, userId, conversationId,
                         RagQaLogService.ENDPOINT_STREAM, RagQaLogService.STATUS_CANCELLED,
                         question, state.preview(), state.answerChars(), state.firstTokenMs(startNanos),
-                        null, retrieval, startNanos));
+                        null, retrieval, startNanos))
+                .doFinally(signal -> evidenceRegistry.close(openedEvidenceKey));
     }
 
-    private RetrievalOutcome safeRetrieve(String question) {
+    private RetrievalOutcome safeRetrieve(String question, RagAccessScope scope) {
         try {
-            return new RetrievalOutcome(retrievalService.retrieve(question == null ? "" : question), false);
+            return new RetrievalOutcome(retrievalService.retrieve(question == null ? "" : question, scope), false);
         } catch (Exception e) {
             // 检索/embedding 故障不应让整个对话 500；降级为无资料，并让模型明确不要编造。
             log.warn("RAG retrieval failed, answering without context", e);
             return new RetrievalOutcome(List.of(), true);
         }
+    }
+
+    private Map<String, Object> toolContext(Long userId, String role, String question, String evidenceKey) {
+        Map<String, Object> context = new LinkedHashMap<>();
+        context.put("userId", userId);
+        if (role != null && !role.isBlank()) {
+            context.put("role", role);
+        }
+        if (question != null) {
+            context.put("question", question);
+        }
+        context.put("ragEvidenceKey", evidenceKey);
+        return context;
     }
 
     /**
